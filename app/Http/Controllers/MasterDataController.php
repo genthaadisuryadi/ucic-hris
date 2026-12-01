@@ -1,0 +1,221 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\DataPegawai;
+use App\Models\MasterData;
+use App\Services\AuditLogger;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+
+class MasterDataController extends Controller
+{
+    public function index(Request $request): View
+    {
+        $categories = MasterData::CATEGORIES;
+        $category = (string) $request->query('category', 'unit');
+
+        if (! array_key_exists($category, $categories)) {
+            $category = 'unit';
+        }
+
+        $search = trim((string) $request->query('search', ''));
+
+        $items = MasterData::query()
+            ->with('parent:id,name')
+            ->where('category', $category)
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('name', 'like', "%{$search}%")
+                        ->orWhere('code', 'like', "%{$search}%")
+                        ->orWhere('description', 'like', "%{$search}%");
+                });
+            })
+            ->orderBy('name')
+            ->paginate(15)
+            ->withQueryString();
+
+        return view('master-data.index', compact('categories', 'category', 'items', 'search'));
+    }
+
+    public function create(Request $request): View
+    {
+        $category = (string) $request->query('category', 'unit');
+        if (! array_key_exists($category, MasterData::CATEGORIES)) {
+            $category = 'unit';
+        }
+
+        return view('master-data.form', [
+            'item' => new MasterData(['category' => $category, 'is_active' => true]),
+            'category' => $category,
+            'categoryLabel' => MasterData::CATEGORIES[$category],
+            'fakultasList' => MasterData::category('fakultas')->active()->orderBy('name')->get(),
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $category = (string) $request->input('category');
+        abort_unless(array_key_exists($category, MasterData::CATEGORIES), 404);
+
+        $validated = $this->validatePayload($request, $category);
+        $validated['category'] = $category;
+        $validated['is_active'] = $category === 'parameter' ? true : $request->boolean('is_active', true);
+        $validated['is_bpjs_eligible'] = $category === 'status_kepegawaian' ? $request->boolean('is_bpjs_eligible') : null;
+        $validated['created_by'] = $request->user()->id;
+        $validated['updated_by'] = $request->user()->id;
+
+        $item = MasterData::create($validated);
+
+        AuditLogger::record(
+            "Menambahkan master data [{$category}]: {$item->name}",
+            'master_data',
+            $item->id,
+            "Kode: {$item->code} | Nilai/Ket: {$item->description}"
+        );
+
+        return redirect()
+            ->route('master-data.index', ['category' => $category])
+            ->with('status', "Data {$item->name} berhasil ditambahkan.");
+    }
+
+    public function edit(MasterData $masterDatum): View
+    {
+        $category = $masterDatum->category;
+
+        return view('master-data.form', [
+            'item' => $masterDatum,
+            'category' => $category,
+            'categoryLabel' => MasterData::CATEGORIES[$category] ?? $category,
+            'fakultasList' => MasterData::category('fakultas')->active()->orderBy('name')->get(),
+        ]);
+    }
+
+    public function update(Request $request, MasterData $masterDatum): RedirectResponse
+    {
+        $category = $masterDatum->category;
+        $validated = $this->validatePayload($request, $category, $masterDatum);
+
+        $oldSummary = "Kode: {$masterDatum->code}, Nilai: {$masterDatum->description}";
+
+        $validated['is_active'] = $category === 'parameter' ? true : $request->boolean('is_active', true);
+        $validated['is_bpjs_eligible'] = $category === 'status_kepegawaian' ? $request->boolean('is_bpjs_eligible') : null;
+        $validated['updated_by'] = $request->user()->id;
+
+        $masterDatum->update($validated);
+
+        AuditLogger::record(
+            "Memperbarui master data [{$category}]: {$masterDatum->name}",
+            'master_data',
+            $masterDatum->id,
+            "Lama ({$oldSummary}) → Baru (Kode: {$masterDatum->code}, Nilai: {$masterDatum->description})"
+        );
+
+        return redirect()
+            ->route('master-data.index', ['category' => $category])
+            ->with('status', "Data {$masterDatum->name} berhasil diperbarui.");
+    }
+
+    public function destroy(MasterData $masterDatum): RedirectResponse
+    {
+        $category = $masterDatum->category;
+
+        if ($category === 'parameter') {
+            return redirect()
+                ->route('master-data.index', ['category' => 'parameter'])
+                ->withErrors(['master' => 'Parameter sistem tidak dapat dihapus agar riwayat kalkulasi tetap konsisten.']);
+        }
+
+        if ($masterDatum->children()->exists()) {
+            return back()->withErrors([
+                'master' => "Tidak dapat menghapus \"{$masterDatum->name}\" karena masih memiliki data turunan.",
+            ]);
+        }
+
+        if ($this->isReferencedByPegawai($masterDatum)) {
+            return back()->withErrors([
+                'master' => "Tidak dapat menghapus \"{$masterDatum->name}\" karena masih digunakan pada data pegawai.",
+            ]);
+        }
+
+        $id = $masterDatum->id;
+        $name = $masterDatum->name;
+        $code = $masterDatum->code;
+
+        $masterDatum->delete();
+
+        AuditLogger::record(
+            "Menghapus master data [{$category}]: {$name}",
+            'master_data',
+            $id,
+            "Kode: {$code}"
+        );
+
+        return redirect()
+            ->route('master-data.index', ['category' => $category])
+            ->with('status', "Data \"{$name}\" berhasil dihapus.");
+    }
+
+    private function validatePayload(Request $request, string $category, ?MasterData $existing = null): array
+    {
+        $codeRules = [
+            Rule::unique('master_data', 'code')
+                ->where(fn ($q) => $q->where('category', $category)->whereNull('deleted_at'))
+                ->ignore($existing?->id),
+        ];
+
+        $descriptionRules = ['nullable', 'string', 'max:500'];
+
+        if ($category === 'parameter') {
+            array_unshift($codeRules, 'required', 'regex:/^[a-z][a-z0-9_]*$/');
+            $paramCode = (string) $request->input('code', $existing?->code);
+
+            if ($paramCode === 'periode_aktif') {
+                $descriptionRules = ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'];
+            } elseif ($paramCode === 'tarif_sks_kelebihan') {
+                $descriptionRules = ['required', 'numeric', 'min:0', 'max:100000000'];
+            } else {
+                $descriptionRules = ['required', 'numeric', 'min:0', 'max:100'];
+            }
+        } else {
+            array_unshift($codeRules, 'nullable', 'string', 'max:100');
+        }
+
+        $parentRules = $category === 'program_studi'
+            ? [
+                'required',
+                'integer',
+                Rule::exists('master_data', 'id')->where('category', 'fakultas')->where('is_active', true)->whereNull('deleted_at'),
+            ]
+            : ['nullable'];
+
+        return $request->validate([
+            'code' => $codeRules,
+            'name' => ['required', 'string', 'max:150'],
+            'parent_id' => $parentRules,
+            'description' => $descriptionRules,
+        ], [
+            'description.regex' => 'Nilai periode aktif wajib berformat YYYY-MM (contoh: 2026-12).',
+            'parent_id.required' => 'Program Studi wajib memilih Fakultas induk yang aktif.',
+        ]);
+    }
+
+    private function isReferencedByPegawai(MasterData $item): bool
+    {
+        return match ($item->category) {
+            'unit' => DataPegawai::where('unit_master_id', $item->id)->exists(),
+            'fakultas' => DataPegawai::where('fakultas_master_id', $item->id)->exists(),
+            'program_studi' => DataPegawai::where('program_studi_master_id', $item->id)->exists(),
+            'status_kepegawaian' => DataPegawai::where('status_kepegawaian_master_id', $item->id)->exists(),
+            'status_keaktifan' => DataPegawai::where('status_keaktifan_master_id', $item->id)->exists(),
+            'jenjang_pendidikan' => DataPegawai::where('jenjang_pendidikan_master_id', $item->id)->exists(),
+            'jabatan_fungsional' => DataPegawai::where('jabatan_fungsional', $item->name)->exists(),
+            'pangkat_golongan' => DataPegawai::where('pangkat_golongan', $item->name)->exists(),
+            'jabatan_struktural' => DataPegawai::where('jabatan_struktural', 'like', "%{$item->name}%")->exists(),
+            'jenis_sk' => DataPegawai::where('jenis_sk', $item->name)->exists(),
+            default => false,
+        };
+    }
+}
