@@ -36,6 +36,8 @@ class MasterData extends Model
         'code',
         'name',
         'description',
+        'durasi_bulan',
+        'peringatan_hari',
         'is_active',
         'is_bpjs_eligible',
         'created_by',
@@ -45,6 +47,8 @@ class MasterData extends Model
     protected function casts(): array
     {
         return [
+            'durasi_bulan' => 'integer',
+            'peringatan_hari' => 'integer',
             'is_active' => 'boolean',
             'is_bpjs_eligible' => 'boolean',
         ];

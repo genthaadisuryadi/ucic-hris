@@ -5,21 +5,49 @@ namespace App\Services;
 use App\Models\AuditLog;
 use App\Models\DataPegawai;
 use App\Models\MasterData;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class DashboardAnalyticsService
 {
+    public const JAD_NEXT_LEVEL = [
+        'Tenaga Pengajar' => 'Asisten Ahli',
+        'Asisten Ahli' => 'Lektor',
+        'Lektor' => 'Lektor Kepala',
+        'Lektor Kepala' => 'Guru Besar',
+        'Guru Besar' => null,
+    ];
+
     public function build(string $selectedPeriode, array $filters = []): array
     {
-        $availablePeriodes = DataPegawai::availablePeriodes();
+        $scope = in_array($filters['scope'] ?? 'all', ['all', 'DOSEN', 'TENDIK'], true)
+            ? (string) ($filters['scope'] ?? 'all')
+            : 'all';
+        $fakultasId = $scope === 'DOSEN' ? ($filters['fakultas_id'] ?: null) : null;
+        $prodiId = $scope === 'DOSEN' ? ($filters['prodi_id'] ?: null) : null;
+        $unitId = $scope === 'TENDIK' ? ($filters['unit_id'] ?: null) : null;
+        $search = trim((string) ($filters['search'] ?? ''));
 
+        $availablePeriodes = DataPegawai::availablePeriodes();
         $previousPeriodeCode = DataPegawai::query()
             ->where('periode', '<', $selectedPeriode)
             ->orderByDesc('periode')
             ->value('periode');
 
-        $currentAgg = $this->aggregateFinancials($selectedPeriode);
-        $previousAgg = $previousPeriodeCode ? $this->aggregateFinancials($previousPeriodeCode) : null;
+        $scopeClosure = function (Builder $q) use ($scope, $fakultasId, $prodiId, $unitId) {
+            if ($scope === 'DOSEN') {
+                $q->where('jenis_pegawai', 'DOSEN')
+                    ->when($fakultasId, fn ($sub) => $sub->where('fakultas_master_id', $fakultasId))
+                    ->when($prodiId, fn ($sub) => $sub->where('program_studi_master_id', $prodiId));
+            } elseif ($scope === 'TENDIK') {
+                $q->where('jenis_pegawai', 'TENDIK')
+                    ->when($unitId, fn ($sub) => $sub->where('unit_master_id', $unitId));
+            }
+        };
+
+        $currentAgg = $this->aggregateFinancials($selectedPeriode, $scopeClosure);
+        $previousAgg = $previousPeriodeCode ? $this->aggregateFinancials($previousPeriodeCode, $scopeClosure) : null;
 
         $kpis = [
             'total_internal' => $this->kpiItem($currentAgg['total_internal'], $previousAgg['total_internal'] ?? null),
@@ -34,33 +62,40 @@ class DashboardAnalyticsService
             'total_tendik' => $currentAgg['total_tendik'],
         ];
 
-        $byFakultas = DataPegawai::query()
-            ->where('periode', $selectedPeriode)
-            ->where('jenis_pegawai', 'DOSEN')
-            ->select(
-                DB::raw("COALESCE(fakultas, 'Belum Diatur') as label"),
-                DB::raw('COUNT(*) as jumlah'),
-                DB::raw('COALESCE(SUM(total_biaya_pegawai), 0) as total_biaya'),
-                DB::raw('COALESCE(SUM(take_home_pay), 0) as total_thp')
-            )
-            ->groupBy('fakultas')
-            ->orderByDesc('total_biaya')
-            ->get();
+        $byFakultas = $scope === 'TENDIK'
+            ? collect()
+            : DataPegawai::query()
+                ->where('periode', $selectedPeriode)
+                ->where('jenis_pegawai', 'DOSEN')
+                ->tap($scopeClosure)
+                ->select(
+                    DB::raw($fakultasId ? "COALESCE(program_studi, 'Belum Diatur') as label" : "COALESCE(fakultas, 'Belum Diatur') as label"),
+                    DB::raw('COUNT(*) as jumlah'),
+                    DB::raw('COALESCE(SUM(total_biaya_pegawai), 0) as total_biaya'),
+                    DB::raw('COALESCE(SUM(take_home_pay), 0) as total_thp')
+                )
+                ->groupBy($fakultasId ? 'program_studi' : 'fakultas')
+                ->orderByDesc('total_biaya')
+                ->get();
 
-        $byUnit = DataPegawai::query()
-            ->where('periode', $selectedPeriode)
-            ->where('jenis_pegawai', 'TENDIK')
-            ->select(
-                DB::raw("COALESCE(unit, 'Belum Diatur') as label"),
-                DB::raw('COUNT(*) as jumlah'),
-                DB::raw('COALESCE(SUM(total_biaya_pegawai), 0) as total_biaya')
-            )
-            ->groupBy('unit')
-            ->orderByDesc('total_biaya')
-            ->get();
+        $byUnit = $scope === 'DOSEN'
+            ? collect()
+            : DataPegawai::query()
+                ->where('periode', $selectedPeriode)
+                ->where('jenis_pegawai', 'TENDIK')
+                ->tap($scopeClosure)
+                ->select(
+                    DB::raw("COALESCE(unit, 'Belum Diatur') as label"),
+                    DB::raw('COUNT(*) as jumlah'),
+                    DB::raw('COALESCE(SUM(total_biaya_pegawai), 0) as total_biaya')
+                )
+                ->groupBy('unit')
+                ->orderByDesc('total_biaya')
+                ->get();
 
         $byJenjang = DataPegawai::query()
             ->where('periode', $selectedPeriode)
+            ->tap($scopeClosure)
             ->select(
                 DB::raw("COALESCE(jenjang_pendidikan, 'Lainnya') as label"),
                 DB::raw('COUNT(*) as jumlah')
@@ -71,6 +106,7 @@ class DashboardAnalyticsService
 
         $byStatusKepegawaian = DataPegawai::query()
             ->where('periode', $selectedPeriode)
+            ->tap($scopeClosure)
             ->select(
                 DB::raw("COALESCE(status_kepegawaian, 'Lainnya') as label"),
                 DB::raw('COUNT(*) as jumlah')
@@ -79,7 +115,14 @@ class DashboardAnalyticsService
             ->orderByDesc('jumlah')
             ->get();
 
-        // Ringkasan status Rencana Peninjauan Gaji (SRS Dashboard)
+        $jadStandards = MasterData::query()
+            ->where('category', 'jabatan_fungsional')
+            ->get(['name', 'code', 'durasi_bulan', 'peringatan_hari', 'description'])
+            ->keyBy('name');
+
+        $referenceDate = Carbon::createFromFormat('Y-m', $selectedPeriode)->endOfMonth()->startOfDay();
+        $today = now()->startOfDay();
+
         $reviewSummary = [
             SalaryReviewService::STATUS_DRAFT => 0,
             SalaryReviewService::STATUS_DIAJUKAN => 0,
@@ -90,7 +133,8 @@ class DashboardAnalyticsService
 
         $withReviews = DataPegawai::query()
             ->whereNotNull('rencana_peninjauan_gaji')
-            ->get(['id', 'nama', 'jenis_pegawai', 'periode', 'rencana_peninjauan_gaji']);
+            ->tap($scopeClosure)
+            ->get(['rencana_peninjauan_gaji']);
 
         foreach ($withReviews as $item) {
             $st = $item->rencana_peninjauan_gaji['status'] ?? null;
@@ -99,10 +143,10 @@ class DashboardAnalyticsService
             }
         }
 
-        // Informasi Kenaikan Gaji Terakhir (SRS Dashboard)
         $recentRaises = collect();
         $raisedRows = DataPegawai::query()
             ->whereNotNull('histori_kenaikan_gaji')
+            ->tap($scopeClosure)
             ->orderByDesc('updated_at')
             ->limit(20)
             ->get(['id', 'nama', 'jenis_pegawai', 'periode', 'histori_kenaikan_gaji']);
@@ -118,39 +162,51 @@ class DashboardAnalyticsService
         }
         $recentRaises = $recentRaises->sortByDesc('tanggal_penerapan')->take(6)->values();
 
-        // Daftar rincian payroll interaktif + masa kerja
-        $search = trim((string) ($filters['search'] ?? ''));
-        $fakultasFilter = $filters['fakultas_id'] ?? null;
-        $prodiFilter = $filters['prodi_id'] ?? null;
-        $unitFilter = $filters['unit_id'] ?? null;
+        $dosenRows = $scope === 'TENDIK'
+            ? collect()
+            : DataPegawai::query()
+                ->where('periode', $selectedPeriode)
+                ->where('jenis_pegawai', 'DOSEN')
+                ->tap($scopeClosure)
+                ->when($search !== '', function ($q) use ($search) {
+                    $q->where(function ($sub) use ($search) {
+                        $sub->where('nama', 'like', "%{$search}%")
+                            ->orWhere('nip_nik_yayasan', 'like', "%{$search}%")
+                            ->orWhere('nidn_nidk_nuptk', 'like', "%{$search}%");
+                    });
+                })
+                ->orderBy('nama')
+                ->get()
+                ->map(fn (DataPegawai $row) => $this->enrichEmployeeRow($row, $jadStandards, $referenceDate, $today));
 
-        $dosenRows = DataPegawai::query()
-            ->where('periode', $selectedPeriode)
-            ->where('jenis_pegawai', 'DOSEN')
-            ->when($fakultasFilter, fn ($q) => $q->where('fakultas_master_id', $fakultasFilter))
-            ->when($prodiFilter, fn ($q) => $q->where('program_studi_master_id', $prodiFilter))
-            ->when($search !== '', function ($q) use ($search) {
-                $q->where(function ($sub) use ($search) {
-                    $sub->where('nama', 'like', "%{$search}%")
-                        ->orWhere('nip_nik_yayasan', 'like', "%{$search}%")
-                        ->orWhere('nidn_nidk_nuptk', 'like', "%{$search}%");
-                });
-            })
-            ->orderBy('nama')
-            ->get();
+        $tendikRows = $scope === 'DOSEN'
+            ? collect()
+            : DataPegawai::query()
+                ->where('periode', $selectedPeriode)
+                ->where('jenis_pegawai', 'TENDIK')
+                ->tap($scopeClosure)
+                ->when($search !== '', function ($q) use ($search) {
+                    $q->where(function ($sub) use ($search) {
+                        $sub->where('nama', 'like', "%{$search}%")
+                            ->orWhere('nip_nik_yayasan', 'like', "%{$search}%");
+                    });
+                })
+                ->orderBy('nama')
+                ->get()
+                ->map(fn (DataPegawai $row) => $this->enrichEmployeeRow($row, $jadStandards, $referenceDate, $today));
 
-        $tendikRows = DataPegawai::query()
-            ->where('periode', $selectedPeriode)
-            ->where('jenis_pegawai', 'TENDIK')
-            ->when($unitFilter, fn ($q) => $q->where('unit_master_id', $unitFilter))
-            ->when($search !== '', function ($q) use ($search) {
-                $q->where(function ($sub) use ($search) {
-                    $sub->where('nama', 'like', "%{$search}%")
-                        ->orWhere('nip_nik_yayasan', 'like', "%{$search}%");
-                });
-            })
-            ->orderBy('nama')
-            ->get();
+        // Alert JAD: muncul otomatis jika sisa hari <= peringatan_hari (misal <= 30 hari / sebulan lagi) atau sudah lewat
+        $jadAlerts = $dosenRows
+            ->filter(fn (DataPegawai $row) => (bool) $row->jad_is_alert)
+            ->sortBy('jad_sisa_hari')
+            ->values();
+
+        // Alert SK Struktural: akan habis <= 90 hari atau sudah habis
+        $allPeriodEmployees = $dosenRows->merge($tendikRows);
+        $skExpiringRows = $allPeriodEmployees
+            ->filter(fn (DataPegawai $row) => ! empty($row->jabatan_struktural) && $row->sk_selesai_tanggal !== null && $row->sk_sisa_hari !== null && $row->sk_sisa_hari <= 90)
+            ->sortBy('sk_sisa_hari')
+            ->values();
 
         $recentLogs = AuditLog::query()
             ->with('user:id,name')
@@ -162,6 +218,10 @@ class DashboardAnalyticsService
             'availablePeriodes' => $availablePeriodes,
             'selectedPeriode' => $selectedPeriode,
             'previousPeriodeCode' => $previousPeriodeCode,
+            'scope' => $scope,
+            'selectedFakultasId' => $fakultasId,
+            'selectedProdiId' => $prodiId,
+            'selectedUnitId' => $unitId,
             'kpis' => $kpis,
             'byFakultas' => $byFakultas,
             'byUnit' => $byUnit,
@@ -171,17 +231,122 @@ class DashboardAnalyticsService
             'recentRaises' => $recentRaises,
             'dosenRows' => $dosenRows,
             'tendikRows' => $tendikRows,
+            'jadAlerts' => $jadAlerts,
+            'skExpiringRows' => $skExpiringRows,
             'recentLogs' => $recentLogs,
-            'fakultasOptions' => MasterData::category('fakultas')->active()->orderBy('name')->get(),
-            'prodiOptions' => MasterData::category('program_studi')->active()->orderBy('name')->get(),
-            'unitOptions' => MasterData::category('unit')->active()->orderBy('name')->get(),
+            'fakultasOptions' => MasterData::category('fakultas')->active()->orderBy('name')->get(['id', 'name', 'code']),
+            'prodiOptions' => MasterData::category('program_studi')->active()->orderBy('name')->get(['id', 'parent_id', 'name', 'code']),
+            'unitOptions' => MasterData::category('unit')->active()->orderBy('name')->get(['id', 'name', 'code']),
+            'strukturalOptions' => MasterData::category('jabatan_struktural')->active()->orderBy('name')->get(['id', 'name']),
+            'jenisSkOptions' => MasterData::category('jenis_sk')->active()->orderBy('name')->get(['id', 'name']),
         ];
     }
 
-    private function aggregateFinancials(string $periode): array
+    public function enrichEmployeeRow(
+        DataPegawai $row,
+        $jadStandards,
+        Carbon $referenceDate,
+        Carbon $today
+    ): DataPegawai {
+        $jadName = $row->jabatan_fungsional;
+        $jadMaster = $jadName ? $jadStandards->get($jadName) : null;
+        $durasiBulan = $jadMaster?->durasi_bulan ? (int) $jadMaster->durasi_bulan : null;
+        $peringatanHari = $jadMaster?->peringatan_hari ? (int) $jadMaster->peringatan_hari : 30;
+        $nextLevel = $jadName ? (self::JAD_NEXT_LEVEL[$jadName] ?? null) : null;
+
+        $masaJadBulan = null;
+        $masaJadLabel = $row->masa_jad ?: '-';
+        $jadSisaHari = null;
+        $jadTargetDate = null;
+        $jadStatus = null;
+        $jadStatusTone = 'slate';
+        $jadIsAlert = false;
+
+        if ($row->jenis_pegawai === 'DOSEN' && $row->tgl_masuk_jad) {
+            $startJad = $row->tgl_masuk_jad->copy()->startOfDay();
+            if ($startJad->lte($referenceDate)) {
+                $diff = $startJad->diff($referenceDate);
+                $masaJadBulan = ($diff->y * 12) + $diff->m;
+                $masaJadLabel = "{$diff->y} thn {$diff->m} bln ({$masaJadBulan} bln)";
+            } else {
+                $masaJadBulan = 0;
+                $masaJadLabel = 'Belum mulai';
+            }
+
+            if ($durasiBulan && $durasiBulan > 0) {
+                $targetDateObj = $startJad->copy()->addMonths($durasiBulan)->startOfDay();
+                $jadTargetDate = $targetDateObj->format('d M Y');
+                $jadSisaHari = (int) $today->diffInDays($targetDateObj, false);
+
+                if ($jadSisaHari <= 0) {
+                    $jadIsAlert = true;
+                    $jadStatus = $nextLevel ? "Layak Naik ke {$nextLevel}" : 'Memenuhi Standar';
+                    $jadStatusTone = 'emerald';
+                } elseif ($jadSisaHari <= $peringatanHari) {
+                    $jadIsAlert = true;
+                    $jadStatus = "H-{$jadSisaHari} hari menuju ".($nextLevel ?: 'target');
+                    $jadStatusTone = 'amber';
+                } else {
+                    $jadStatus = "Berjalan ({$jadSisaHari} hari lagi)";
+                    $jadStatusTone = 'blue';
+                }
+            } else {
+                $jadStatus = 'Jabatan Puncak';
+                $jadStatusTone = 'slate';
+            }
+        }
+
+        $row->setAttribute('jad_durasi_bulan', $durasiBulan);
+        $row->setAttribute('jad_peringatan_hari', $peringatanHari);
+        $row->setAttribute('jad_masa_bulan', $masaJadBulan);
+        $row->setAttribute('jad_masa_label', $masaJadLabel);
+        $row->setAttribute('jad_sisa_hari', $jadSisaHari);
+        $row->setAttribute('jad_target_date', $jadTargetDate);
+        $row->setAttribute('jad_next_level', $nextLevel);
+        $row->setAttribute('jad_status', $jadStatus);
+        $row->setAttribute('jad_status_tone', $jadStatusTone);
+        $row->setAttribute('jad_is_alert', $jadIsAlert);
+        $row->setAttribute('tgl_masuk_jad_formatted', $row->tgl_masuk_jad?->format('d M Y'));
+
+        // Status SK Jabatan Struktural
+        $skSisaHari = null;
+        $skStatus = null;
+        $skStatusTone = 'slate';
+
+        if (! empty($row->jabatan_struktural) && $row->sk_selesai_tanggal) {
+            $skEnd = $row->sk_selesai_tanggal->copy()->startOfDay();
+            $skSisaHari = (int) $today->diffInDays($skEnd, false);
+
+            if ($skSisaHari < 0) {
+                $skStatus = 'Sudah Habis ('.abs($skSisaHari).' hari lalu)';
+                $skStatusTone = 'rose';
+            } elseif ($skSisaHari <= 30) {
+                $skStatus = "Kritis (H-{$skSisaHari} hari)";
+                $skStatusTone = 'rose';
+            } elseif ($skSisaHari <= 90) {
+                $skStatus = "Akan Habis (H-{$skSisaHari} hari)";
+                $skStatusTone = 'amber';
+            } else {
+                $skStatus = 'Aktif';
+                $skStatusTone = 'emerald';
+            }
+        }
+
+        $row->setAttribute('sk_sisa_hari', $skSisaHari);
+        $row->setAttribute('sk_status', $skStatus);
+        $row->setAttribute('sk_status_tone', $skStatusTone);
+        $row->setAttribute('sk_mulai_formatted', $row->sk_mulai_tanggal?->format('d M Y'));
+        $row->setAttribute('sk_selesai_formatted', $row->sk_selesai_tanggal?->format('d M Y'));
+        $row->setAttribute('sk_file_url', $row->sk_file_path ? route('pegawai.sk-file', $row) : null);
+
+        return $row;
+    }
+
+    private function aggregateFinancials(string $periode, callable $scopeClosure): array
     {
         $row = DataPegawai::query()
             ->where('periode', $periode)
+            ->tap($scopeClosure)
             ->selectRaw('COUNT(*) as total_pegawai')
             ->selectRaw("SUM(CASE WHEN jenis_pegawai = 'DOSEN' THEN 1 ELSE 0 END) as total_dosen")
             ->selectRaw("SUM(CASE WHEN jenis_pegawai = 'TENDIK' THEN 1 ELSE 0 END) as total_tendik")

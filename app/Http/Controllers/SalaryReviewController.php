@@ -55,7 +55,23 @@ class SalaryReviewController extends Controller
         $pegawaiOptions = DataPegawai::query()
             ->orderByDesc('periode')
             ->orderBy('nama')
-            ->get(['id', 'nama', 'nip_nik_yayasan', 'jenis_pegawai', 'periode', 'gaji_pokok', 'tunj_struktural', 'tunj_fungsional', 'tunj_kos', 'tunj_kehadiran', 'tunjangan_serdos', 'tunj_lain', 'total_penghasilan']);
+            ->get([
+                'id',
+                'nama',
+                'nip_nik_yayasan',
+                'jenis_pegawai',
+                'periode',
+                'gaji_pokok',
+                'tunj_struktural',
+                'tunj_fungsional',
+                'tunj_kos',
+                'tunj_kehadiran',
+                'honor_kelebihan_mengajar',
+                'honor_bimbingan_penguji',
+                'tunjangan_serdos',
+                'tunj_lain',
+                'total_penghasilan',
+            ]);
 
         return view('peninjauan-gaji.index', compact(
             'reviews',

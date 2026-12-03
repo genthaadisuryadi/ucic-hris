@@ -54,11 +54,14 @@ class SimpegDemoSeeder extends Seeder
                 'status_kepegawaian_master' => $stDtFull,
                 'jenjang_master' => $s3,
                 'jabatan_fungsional' => 'Lektor Kepala',
+                'tgl_masuk_jad' => '2023-02-01', // 45 bln dari 48 bln -> segera layak Guru Besar
                 'pangkat_golongan' => 'Pembina (IV/a)',
                 'jabatan_struktural' => 'Dekan, Kepala Laboratorium',
                 'tugas_tambahan_fungsional' => 'Tim Akreditasi Institusi / Prodi',
                 'jenis_sk' => 'SK Jabatan Struktural',
-                'nomor_sk' => 'SK/UCIC/2025/041',
+                'nomor_sk' => 'SK/UCIC/2024/041',
+                'sk_mulai_tanggal' => '2024-12-20',
+                'sk_selesai_tanggal' => '2026-12-20', // Akan habis 17 hari lagi
                 'serdos' => 'Sudah',
                 'tunjangan_serdos' => 3800000,
                 'status_ptkp' => 'K/2',
@@ -148,11 +151,14 @@ class SimpegDemoSeeder extends Seeder
                 'status_kepegawaian_master' => $stDtFull,
                 'jenjang_master' => $s2,
                 'jabatan_fungsional' => 'Lektor',
+                'tgl_masuk_jad' => '2023-06-01', // 41 bln dari 36 bln -> sudah layak naik Lektor Kepala
                 'pangkat_golongan' => 'Penata (III/c)',
                 'jabatan_struktural' => 'Ketua Program Studi',
                 'tugas_tambahan_fungsional' => 'Gugus Penjaminan Mutu (GPM)',
-                'jenis_sk' => 'SK Sertifikasi Dosen (SERDOS)',
-                'nomor_sk' => 'SK/SERDOS/2024/118',
+                'jenis_sk' => 'SK Jabatan Struktural',
+                'nomor_sk' => 'SK/UCIC/2024/118',
+                'sk_mulai_tanggal' => '2024-11-25',
+                'sk_selesai_tanggal' => '2026-11-25', // Sudah habis 8 hari lalu
                 'serdos' => 'Sudah',
                 'tunjangan_serdos' => 3100000,
                 'status_ptkp' => 'K/1',
@@ -221,11 +227,14 @@ class SimpegDemoSeeder extends Seeder
                 'status_kepegawaian_master' => $stDlb,
                 'jenjang_master' => $s2,
                 'jabatan_fungsional' => 'Asisten Ahli',
+                'tgl_masuk_jad' => '2024-02-01', // 33 bln dari 36 bln -> sisa 3 bln menuju Lektor
                 'pangkat_golongan' => 'Penata Muda Tk. I (III/b)',
                 'jabatan_struktural' => null,
                 'tugas_tambahan_fungsional' => null,
                 'jenis_sk' => 'SK Pengangkatan Pegawai',
                 'nomor_sk' => 'SK/UCIC/2023/209',
+                'sk_mulai_tanggal' => null,
+                'sk_selesai_tanggal' => null,
                 'serdos' => 'Belum',
                 'tunjangan_serdos' => 0,
                 'status_ptkp' => 'TK/0',
@@ -263,6 +272,8 @@ class SimpegDemoSeeder extends Seeder
                 'tugas_tambahan_fungsional' => 'Koordinator AI Center & Riset',
                 'jenis_sk' => 'SK Pengangkatan Pegawai',
                 'nomor_sk' => 'SK/UCIC/2022/087',
+                'sk_mulai_tanggal' => '2025-07-01',
+                'sk_selesai_tanggal' => '2027-07-01', // Masih lama
                 'status_ptkp' => 'TK/0',
                 'npwp_nik' => '81.339.420.5-426.000',
                 'gaji_pokok' => 4200000,
@@ -322,8 +333,10 @@ class SimpegDemoSeeder extends Seeder
                 'jenjang_master' => $s1,
                 'jabatan_struktural' => 'Kepala Bagian',
                 'tugas_tambahan_fungsional' => null,
-                'jenis_sk' => 'SK Penyesuaian / Kenaikan Gaji',
-                'nomor_sk' => 'SK/UCIC/2026/019',
+                'jenis_sk' => 'SK Jabatan Struktural',
+                'nomor_sk' => 'SK/UCIC/2025/019',
+                'sk_mulai_tanggal' => '2025-01-15',
+                'sk_selesai_tanggal' => '2027-01-15', // Akan habis 43 hari lagi
                 'status_ptkp' => 'K/0',
                 'npwp_nik' => '63.991.772.4-426.000',
                 'gaji_pokok' => 4800000,
@@ -365,6 +378,8 @@ class SimpegDemoSeeder extends Seeder
 
                 $tanggalAcuan = $isDosen ? $row['tgl_perolehan_nidn'] : $row['tanggal_masuk'];
                 $masaKerja = $workflow->computeMasaKerja($tanggalAcuan, $periodeCode);
+                $tglMasukJad = $isDosen ? ($row['tgl_masuk_jad'] ?? null) : null;
+                $masaJad = $tglMasukJad ? $workflow->computeMasaKerja($tglMasukJad, $periodeCode) : null;
 
                 $calc = $calculator->calculate([
                     'gaji_pokok' => $row['gaji_pokok'],
@@ -408,11 +423,15 @@ class SimpegDemoSeeder extends Seeder
                         'jenjang_pendidikan_master_id' => $row['jenjang_master']->id,
                         'jenjang_pendidikan' => $row['jenjang_master']->name,
                         'jabatan_fungsional' => $isDosen ? ($row['jabatan_fungsional'] ?? null) : null,
+                        'tgl_masuk_jad' => $tglMasukJad,
+                        'masa_jad' => $masaJad,
                         'pangkat_golongan' => $isDosen ? ($row['pangkat_golongan'] ?? null) : null,
                         'jabatan_struktural' => $row['jabatan_struktural'] ?? null,
                         'tugas_tambahan_fungsional' => $row['tugas_tambahan_fungsional'] ?? null,
                         'jenis_sk' => $row['jenis_sk'] ?? null,
                         'nomor_sk' => $row['nomor_sk'] ?? null,
+                        'sk_mulai_tanggal' => $row['sk_mulai_tanggal'] ?? null,
+                        'sk_selesai_tanggal' => $row['sk_selesai_tanggal'] ?? null,
                         'serdos' => $isDosen ? ($row['serdos'] ?? 'Belum') : null,
                         'status_ptkp' => $row['status_ptkp'] ?? null,
                         'npwp_nik' => $row['npwp_nik'] ?? null,
@@ -438,9 +457,9 @@ class SimpegDemoSeeder extends Seeder
         if ($actor) {
             AuditLog::create([
                 'user_id' => $actor->id,
-                'activity' => 'Inisialisasi data demo UCIC Salary System Hybrid SRS (Oktober & November 2026)',
+                'activity' => 'Inisialisasi data demo UCIC HRIS (JAD Standar Bulan & Monitoring SK Struktural)',
                 'module' => 'pegawai',
-                'details' => 'Seeded 10 record payroll + 3 sampel Rencana Peninjauan Gaji + histori kenaikan gaji',
+                'details' => 'Seeded 10 record payroll + acuan JAD + sampel SK struktural akan habis',
                 'ip_address' => '127.0.0.1',
             ]);
         }
