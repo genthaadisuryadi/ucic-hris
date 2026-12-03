@@ -90,25 +90,39 @@
                                 <div class="text-[10px]">({{ $persen > 0 ? '+' : '' }}{{ $persen }}%)</div>
                             </td>
                             <td class="px-4 py-3.5 text-slate-600 max-w-xs">{{ $rev['alasan_peninjauan'] ?? '-' }}</td>
-                            <td class="px-5 py-3.5 text-right whitespace-nowrap space-x-1">
-                                @if($st === 'DRAFT')
-                                    <form action="{{ route('peninjauan-gaji.submit', $p) }}" method="POST" class="inline">
-                                        @csrf
-                                        <button type="submit" style="background-color: #D97706; color: #FFFFFF;" class="px-2.5 py-1.5 rounded-lg font-bold cursor-pointer">Ajukan</button>
-                                    </form>
-                                @elseif($st === 'DIAJUKAN')
-                                    <form action="{{ route('peninjauan-gaji.approve', $p) }}" method="POST" class="inline">
-                                        @csrf
-                                        <button type="submit" style="background-color: #004B9B; color: #FFFFFF;" class="px-2.5 py-1.5 rounded-lg font-bold cursor-pointer">Setujui</button>
-                                    </form>
-                                @elseif($st === 'DISETUJUI')
-                                    <form action="{{ route('peninjauan-gaji.apply', $p) }}" method="POST" class="inline"
-                                          onsubmit="return confirm('Terapkan perubahan gaji {{ addslashes($p->nama) }} untuk berlaku {{ $rev['tanggal_berlaku'] ?? '' }}?')">
-                                        @csrf
-                                        <button type="submit" style="background-color: #059669; color: #FFFFFF;" class="px-2.5 py-1.5 rounded-lg font-bold cursor-pointer">Terapkan</button>
-                                    </form>
-                                @endif
-                                <a href="{{ route('pegawai.show', $p) }}" class="inline-flex px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#004B9B] hover:text-[#004B9B] text-slate-700 font-semibold">Detail</a>
+                            <td class="px-5 py-3.5 text-right whitespace-nowrap">
+                                <div class="inline-flex items-center gap-1.5">
+                                    @if($st === 'DRAFT')
+                                        <form action="{{ route('peninjauan-gaji.submit', $p) }}" method="POST" class="inline">
+                                            @csrf
+                                            <button type="submit" style="background-color: #D97706; color: #FFFFFF;" class="px-2.5 py-1.5 rounded-lg font-bold cursor-pointer">Ajukan</button>
+                                        </form>
+                                    @elseif($st === 'DIAJUKAN')
+                                        <form action="{{ route('peninjauan-gaji.approve', $p) }}" method="POST" class="inline">
+                                            @csrf
+                                            <button type="submit" style="background-color: #004B9B; color: #FFFFFF;" class="px-2.5 py-1.5 rounded-lg font-bold cursor-pointer">Setujui</button>
+                                        </form>
+                                    @elseif($st === 'DISETUJUI')
+                                        <form action="{{ route('peninjauan-gaji.apply', $p) }}" method="POST" class="inline"
+                                              onsubmit="return confirm('Terapkan perubahan gaji {{ addslashes($p->nama) }} untuk berlaku {{ $rev['tanggal_berlaku'] ?? '' }}?')">
+                                            @csrf
+                                            <button type="submit" style="background-color: #059669; color: #FFFFFF;" class="px-2.5 py-1.5 rounded-lg font-bold cursor-pointer">Terapkan</button>
+                                        </form>
+                                    @endif
+
+                                    <a href="{{ route('pegawai.show', $p) }}" class="inline-flex px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-[#004B9B] hover:text-[#004B9B] text-slate-700 font-semibold">Detail</a>
+
+                                    @if($st !== 'DITERAPKAN')
+                                        <form action="{{ route('peninjauan-gaji.destroy', $p) }}" method="POST" class="inline"
+                                              onsubmit="return confirm('Hapus rencana peninjauan gaji untuk {{ addslashes($p->nama) }}? Data pegawai tetap aman dan tidak ikut terhapus.')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold transition cursor-pointer">
+                                                Hapus
+                                            </button>
+                                        </form>
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @empty
@@ -119,7 +133,7 @@
         </div>
     </div>
 
-    {{-- Modal Buat Usulan Peninjauan Gaji (Rapi, Sejajar, Tanpa Singkatan Tunj.) --}}
+    {{-- Modal Buat Usulan Peninjauan Gaji --}}
     <div x-show="modalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div @click="modalOpen = false" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"></div>
         <div class="relative z-10 w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
@@ -134,7 +148,6 @@
             <form :action="'/peninjauan-gaji/' + selectedId" method="POST" class="p-6 overflow-y-auto space-y-5 text-xs">
                 @csrf
 
-                {{-- Bagian 1: Pegawai & Tanggal Berlaku --}}
                 <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
                     <div class="sm:col-span-8">
                         <label class="block text-xs font-bold text-slate-700 mb-1.5">Pegawai & Periode Acuan <span class="text-rose-500">*</span></label>
@@ -153,7 +166,6 @@
                     </div>
                 </div>
 
-                {{-- Bagian 2: Komponen Gaji & Tunjangan Usulan --}}
                 <div x-show="selectedObj" x-cloak class="p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200/80 space-y-4">
                     <div class="flex items-center justify-between border-b border-slate-200/70 pb-2.5">
                         <span class="text-xs font-extrabold text-[#0B2A5B]">Komponen Penghasilan Usulan</span>
@@ -215,7 +227,6 @@
                             </div>
                         </div>
 
-                        {{-- Khusus Dosen: Tunjangan SERDOS Full Width Rapi --}}
                         <div x-show="selectedObj?.jenis_pegawai === 'DOSEN'" class="sm:col-span-2 p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
                             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                 <label class="text-xs font-bold text-amber-900">Tunjangan SERDOS Usulan (Khusus Dosen)</label>
@@ -229,7 +240,6 @@
                     </div>
                 </div>
 
-                {{-- Bagian 3: Alasan & Catatan --}}
                 <div x-show="selectedObj" x-cloak class="space-y-4">
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1.5">Alasan Peninjauan <span class="text-rose-500">*</span></label>
@@ -243,7 +253,6 @@
                     </div>
                 </div>
 
-                {{-- Bagian 4: Ringkasan Live Perbandingan --}}
                 <div x-show="selectedObj" x-cloak class="p-4 rounded-2xl bg-blue-50/70 border border-blue-200/80 flex items-center justify-between gap-4">
                     <div class="space-y-0.5">
                         <div class="text-xs text-slate-600">Total Saat Ini: <strong class="tabular-nums text-slate-800" x-text="window.formatRupiah(currentTotal)"></strong></div>
