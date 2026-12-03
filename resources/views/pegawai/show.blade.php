@@ -6,9 +6,11 @@
 
 @section('header_actions')
     <div class="flex items-center gap-2">
-        <a href="{{ route('pegawai.index', ['periode' => $pegawai->periode]) }}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700">← Daftar</a>
-        <a href="{{ route('pegawai.edit', $pegawai) }}" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold">Edit</a>
-        <a href="{{ route('pegawai.slip-pdf', $pegawai) }}" target="_blank" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs">Cetak Slip PDF</a>
+        <a href="{{ route('pegawai.index', ['periode' => $pegawai->periode]) }}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50">← Daftar</a>
+        <a href="{{ route('pegawai.edit', $pegawai) }}" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#004B9B] text-xs font-bold">Edit</a>
+        <a href="{{ route('pegawai.slip-pdf', $pegawai) }}" target="_blank"
+           style="background-color: #D97706; color: #FFFFFF;"
+           class="px-4 py-2 rounded-xl text-xs font-bold shadow-xs">Cetak Slip PDF</a>
     </div>
 @endsection
 
@@ -18,14 +20,30 @@
     $rev = $pegawai->rencana_peninjauan_gaji;
     $revStatus = $rev['status'] ?? null;
     $canEditReview = ! in_array($revStatus, ['DIAJUKAN', 'DISETUJUI'], true);
+
+    $reviewBadgeStyles = [
+        'DRAFT' => 'bg-slate-100 border-slate-200 text-slate-700',
+        'DIAJUKAN' => 'bg-amber-50 border-amber-200 text-amber-800',
+        'DISETUJUI' => 'bg-blue-50 border-blue-200 text-blue-700',
+        'DITOLAK' => 'bg-rose-50 border-rose-200 text-rose-700',
+        'DITERAPKAN' => 'bg-emerald-50 border-emerald-200 text-emerald-700',
+    ];
+    $revBadgeClass = $reviewBadgeStyles[$revStatus] ?? 'bg-slate-100 border-slate-200 text-slate-600';
+
+    $currentStrukturalList = array_values(array_filter(array_map('trim', explode(',', (string) $pegawai->jabatan_struktural))));
 @endphp
 
-<div class="space-y-6" x-data="{ showReviewForm: false, showRejectBox: false }">
+<div class="space-y-6" x-data="{
+    showReviewForm: false,
+    showRejectBox: false,
+    skModalOpen: false,
+    skSelectedList: @js($currentStrukturalList)
+}">
     {{-- 2 Kolom Informasi Utama --}}
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {{-- Identitas & Kepegawaian --}}
-        <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
-            <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100 mb-4">Identitas & Kepegawaian</h2>
+        {{-- Identitas, Masa Kerja & JAD --}}
+        <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 p-6 space-y-5">
+            <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100">Identitas, Masa Kerja & Kepegawaian</h2>
             <dl class="grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
                 <div><dt class="text-slate-400">Jenis Pegawai</dt><dd class="font-bold text-slate-900 mt-0.5">{{ $pegawai->jenis_pegawai }}</dd></div>
                 <div><dt class="text-slate-400">Periode</dt><dd class="font-bold text-[#0B2A5B] mt-0.5">{{ $pegawai->periode }}</dd></div>
@@ -34,7 +52,6 @@
                     <div><dt class="text-slate-400">NIDN / NIDK / NUPTK</dt><dd class="font-mono font-bold text-slate-900 mt-0.5">{{ $pegawai->nidn_nidk_nuptk ?? '-' }}</dd></div>
                     <div><dt class="text-slate-400">Fakultas</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->fakultas ?? '-' }}</dd></div>
                     <div><dt class="text-slate-400">Program Studi</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->program_studi ?? '-' }}</dd></div>
-                    <div><dt class="text-slate-400">Jabatan Akademik (JAD)</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->jabatan_fungsional ?? '-' }}</dd></div>
                     <div><dt class="text-slate-400">Pangkat / Golongan</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->pangkat_golongan ?? '-' }}</dd></div>
                     <div><dt class="text-slate-400">SERDOS</dt><dd class="font-bold text-amber-700 mt-0.5">{{ $pegawai->serdos ?? 'Belum' }}</dd></div>
                     <div><dt class="text-slate-400">Tgl Perolehan NIDN</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->tgl_perolehan_nidn?->format('d M Y') ?? '-' }}</dd></div>
@@ -42,19 +59,58 @@
                     <div class="col-span-2"><dt class="text-slate-400">Unit Kerja</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->unit ?? '-' }}</dd></div>
                     <div><dt class="text-slate-400">Tanggal Masuk</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->tanggal_masuk?->format('d M Y') ?? '-' }}</dd></div>
                 @endif
-                <div><dt class="text-slate-400">Masa Kerja</dt><dd class="font-bold text-blue-700 mt-0.5">{{ $pegawai->masa_kerja ?? '-' }}</dd></div>
+                <div><dt class="text-slate-400">Masa Kerja</dt><dd class="font-bold text-[#004B9B] mt-0.5">{{ $pegawai->masa_kerja ?? '-' }}</dd></div>
                 <div><dt class="text-slate-400">Status Kepegawaian</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->status_kepegawaian }} ({{ $pegawai->status_keaktifan }})</dd></div>
                 <div><dt class="text-slate-400">Pendidikan</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->jenjang_pendidikan ?? '-' }}</dd></div>
                 <div><dt class="text-slate-400">PTKP / NPWP</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->status_ptkp ?? '-' }} · {{ $pegawai->npwp_nik ?? '-' }}</dd></div>
-                <div class="col-span-2"><dt class="text-slate-400">Jabatan Struktural</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->jabatan_struktural ?: '-' }}</dd></div>
                 <div class="col-span-2"><dt class="text-slate-400">Tugas Tambahan Fungsional</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->tugas_tambahan_fungsional ?: '-' }}</dd></div>
-                <div class="col-span-2"><dt class="text-slate-400">Dokumentasi SK</dt><dd class="font-semibold text-slate-800 mt-0.5">{{ $pegawai->jenis_sk ?: '-' }} {{ $pegawai->nomor_sk ? '(' . $pegawai->nomor_sk . ')' : '' }}</dd></div>
             </dl>
+
+            {{-- Kartu Khusus Masa JAD & Standar Kenaikan (Hanya Dosen) --}}
+            @if($pegawai->jenis_pegawai === 'DOSEN')
+                <div class="p-4 rounded-xl bg-blue-50/60 border border-blue-200/80 space-y-2.5 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="font-extrabold text-[#0B2A5B]">
+                            Jabatan Akademik (JAD): {{ $pegawai->jabatan_fungsional ?: 'Belum Diatur' }}
+                        </div>
+                        @if($pegawai->jad_status)
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $pegawai->jad_status_tone === 'emerald' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : ($pegawai->jad_status_tone === 'amber' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-white text-[#004B9B] border-blue-200') }}">
+                                {{ $pegawai->jad_status }}
+                            </span>
+                        @endif
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 border-t border-blue-200/60">
+                        <div>
+                            <div class="text-[10px] text-slate-500 uppercase">TMT Masuk JAD</div>
+                            <div class="font-bold text-slate-900 mt-0.5">{{ $pegawai->tgl_masuk_jad_formatted ?: '-' }}</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-slate-500 uppercase">Masa JAD</div>
+                            <div class="font-bold text-[#004B9B] mt-0.5">{{ $pegawai->jad_masa_label ?: '-' }}</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-slate-500 uppercase">Standar & Target</div>
+                            <div class="font-bold text-slate-900 mt-0.5">
+                                @if($pegawai->jad_durasi_bulan)
+                                    {{ $pegawai->jad_durasi_bulan }} bln (H-{{ $pegawai->jad_peringatan_hari ?? 30 }} hr)
+                                @else
+                                    Jenjang Puncak
+                                @endif
+                            </div>
+                        </div>
+                    </div>
+                    @if($pegawai->jad_target_date)
+                        <div class="text-[11px] text-slate-600">
+                            Jatuh tempo kenaikan ke <strong>{{ $pegawai->jad_next_level ?: 'jenjang berikutnya' }}</strong>: <strong>{{ $pegawai->jad_target_date }}</strong>
+                        </div>
+                    @endif
+                </div>
+            @endif
         </div>
 
-        {{-- Ringkasan Penghasilan & Rekening --}}
+        {{-- Kolom Kanan: THP + Jabatan Struktural & SK + Rekening --}}
         <div class="lg:col-span-6 space-y-5">
-            <div class="rounded-2xl bg-[#0B2A5B] text-white p-6 shadow-md">
+            <div style="background-color: #0B2A5B;" class="rounded-2xl text-white p-6 shadow-md">
                 <div class="flex items-start justify-between">
                     <div>
                         <p class="text-xs font-bold uppercase tracking-wider text-amber-300">Take-Home Pay (THP)</p>
@@ -69,35 +125,121 @@
                 </div>
             </div>
 
-            <div class="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
-                <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100 mb-4">Rekening Pembayaran</h2>
+            {{-- Kartu Jabatan Struktural & SK Aktif --}}
+            <div class="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div>
+                        <h2 class="text-sm font-extrabold text-[#0B2A5B]">Jabatan Struktural & Dokumen SK</h2>
+                        <p class="text-[11px] text-slate-400">Setiap perubahan jabatan struktural wajib upload SK terbaru</p>
+                    </div>
+                    <button type="button" @click="skModalOpen = true"
+                            style="background-color: #004B9B; color: #FFFFFF;"
+                            class="px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer">
+                        Ubah Jabatan / Upload SK
+                    </button>
+                </div>
+
+                <dl class="grid grid-cols-2 gap-3 text-xs">
+                    <div class="col-span-2 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <dt class="text-slate-400">Jabatan Struktural Aktif</dt>
+                            <dd class="font-extrabold text-slate-900 text-sm mt-0.5">{{ $pegawai->jabatan_struktural ?: 'Tidak menjabat struktural' }}</dd>
+                        </div>
+                        @if($pegawai->sk_status)
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border {{ $pegawai->sk_status_tone === 'rose' ? 'bg-rose-50 text-rose-700 border-rose-200' : ($pegawai->sk_status_tone === 'amber' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200') }}">
+                                {{ $pegawai->sk_status }}
+                            </span>
+                        @endif
+                    </div>
+                    <div>
+                        <dt class="text-slate-400">Jenis & Nomor SK</dt>
+                        <dd class="font-mono font-bold text-slate-800 mt-0.5">{{ $pegawai->nomor_sk ?: '-' }}</dd>
+                        <dd class="text-[11px] text-slate-500">{{ $pegawai->jenis_sk ?: '-' }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-slate-400">Masa Berlaku SK</dt>
+                        <dd class="font-bold text-slate-800 mt-0.5">
+                            {{ $pegawai->sk_mulai_formatted ?: '-' }} s/d {{ $pegawai->sk_selesai_formatted ?: '-' }}
+                        </dd>
+                    </div>
+                </dl>
+
+                @if($pegawai->sk_file_path)
+                    <a href="{{ route('pegawai.sk-file', $pegawai) }}" target="_blank"
+                       class="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#004B9B] transition text-xs">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="px-2 py-1 rounded-md bg-blue-50 text-[#004B9B] font-extrabold text-[10px]">SK</span>
+                            <span class="font-bold text-slate-800 truncate">{{ $pegawai->sk_file_name ?: 'Dokumen SK Struktural' }}</span>
+                        </div>
+                        <span class="font-bold text-[#004B9B] shrink-0">Lihat File →</span>
+                    </a>
+                @else
+                    <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 text-[11px] text-amber-800">
+                        Belum ada file SK yang di-upload. Klik tombol <strong>Ubah Jabatan / Upload SK</strong> untuk melampirkan SK resmi.
+                    </div>
+                @endif
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200/80 p-5">
+                <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100 mb-3">Rekening Pembayaran</h2>
                 <dl class="grid grid-cols-3 gap-4 text-xs">
                     <div><dt class="text-slate-400">Bank</dt><dd class="font-bold text-slate-900 mt-0.5">{{ $pegawai->nama_bank ?: '-' }}</dd></div>
                     <div><dt class="text-slate-400">No. Rekening</dt><dd class="font-mono font-bold text-slate-900 mt-0.5">{{ $pegawai->no_rekening ?: '-' }}</dd></div>
                     <div><dt class="text-slate-400">Atas Nama</dt><dd class="font-bold text-slate-900 mt-0.5">{{ $pegawai->atas_nama_rekening ?: '-' }}</dd></div>
                 </dl>
                 @if($pegawai->keterangan)
-                    <p class="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-600"><strong>Catatan:</strong> {{ $pegawai->keterangan }}</p>
+                    <p class="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-600"><strong>Catatan:</strong> {{ $pegawai->keterangan }}</p>
                 @endif
             </div>
         </div>
     </div>
 
-    {{-- Tabel Rincian Penghasilan, Potongan & Iuran Yayasan --}}
+    {{-- Histori SK Struktural --}}
+    @if(!empty($pegawai->histori_sk_struktural))
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-6">
+            <h2 class="text-sm font-extrabold text-[#0B2A5B] mb-3">Riwayat SK Jabatan Struktural Sebelumnya</h2>
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-slate-100 text-xs">
+                    <thead class="bg-slate-50 text-slate-500 uppercase font-bold text-[10px]">
+                        <tr>
+                            <th class="px-4 py-2.5 text-left">Jabatan Struktural</th>
+                            <th class="px-4 py-2.5 text-left">Nomor SK</th>
+                            <th class="px-4 py-2.5 text-left">Masa Berlaku</th>
+                            <th class="px-4 py-2.5 text-left">File SK Lama</th>
+                            <th class="px-4 py-2.5 text-right">Diarsipkan Pada</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        @foreach(array_reverse($pegawai->histori_sk_struktural) as $hsk)
+                            <tr>
+                                <td class="px-4 py-2.5 font-bold text-slate-800">{{ $hsk['jabatan_struktural'] ?? '-' }}</td>
+                                <td class="px-4 py-2.5 font-mono text-slate-700">{{ $hsk['nomor_sk'] ?? '-' }}</td>
+                                <td class="px-4 py-2.5 text-slate-600">{{ ($hsk['sk_mulai_tanggal'] ?? '-') . ' s/d ' . ($hsk['sk_selesai_tanggal'] ?? '-') }}</td>
+                                <td class="px-4 py-2.5 text-slate-600">{{ $hsk['sk_file_name'] ?? '—' }}</td>
+                                <td class="px-4 py-2.5 text-right text-slate-400 tabular-nums">{{ $hsk['diganti_pada'] ?? '-' }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    @endif
+
+    {{-- Tabel Rincian Penghasilan, Potongan & Iuran Yayasan (Tanpa Singkatan Tunj.) --}}
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 text-xs">
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs">
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-5">
             <h3 class="font-extrabold text-[#0B2A5B] uppercase tracking-wider mb-3">Rincian Penghasilan</h3>
             <div class="divide-y divide-slate-100">
                 <div class="py-2 flex justify-between"><span>Gaji Pokok</span><span class="font-bold tabular-nums">{{ $rp($pegawai->gaji_pokok) }}</span></div>
-                <div class="py-2 flex justify-between"><span>Tunj. Fungsional</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_fungsional) }}</span></div>
-                <div class="py-2 flex justify-between"><span>Tunj. Struktural</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_struktural) }}</span></div>
-                <div class="py-2 flex justify-between"><span>Tunj. Kos</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_kos) }}</span></div>
-                <div class="py-2 flex justify-between"><span>Tunj. Kehadiran</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_kehadiran) }}</span></div>
+                <div class="py-2 flex justify-between"><span>Tunjangan Fungsional</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_fungsional) }}</span></div>
+                <div class="py-2 flex justify-between"><span>Tunjangan Struktural</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_struktural) }}</span></div>
+                <div class="py-2 flex justify-between"><span>Tunjangan Kos</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_kos) }}</span></div>
+                <div class="py-2 flex justify-between"><span>Tunjangan Kehadiran</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_kehadiran) }}</span></div>
                 @if($pegawai->jenis_pegawai === 'DOSEN')
                     <div class="py-2 flex justify-between"><span>Honor Kelebihan ({{ $pegawai->kelebihan_mengajar_sks }} SKS)</span><span class="font-bold tabular-nums">{{ $rp($pegawai->honor_kelebihan_mengajar) }}</span></div>
                     <div class="py-2 flex justify-between"><span>Honor Bimbingan / Penguji</span><span class="font-bold tabular-nums">{{ $rp($pegawai->honor_bimbingan_penguji) }}</span></div>
                 @endif
-                <div class="py-2 flex justify-between"><span>Tunjangan Lain</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_lain) }}</span></div>
+                <div class="py-2 flex justify-between"><span>Tunjangan Lainnya</span><span class="font-bold tabular-nums">{{ $rp($pegawai->tunj_lain) }}</span></div>
                 <div class="py-2 flex justify-between bg-slate-50 px-2 font-bold"><span>Total Internal (CIC)</span><span class="tabular-nums">{{ $rp($pegawai->total_penghasilan_internal) }}</span></div>
                 @if($pegawai->jenis_pegawai === 'DOSEN')
                     <div class="py-2 flex justify-between bg-amber-50 px-2 font-bold text-amber-900"><span>Total SERDOS</span><span class="tabular-nums">{{ $rp($pegawai->total_serdos) }}</span></div>
@@ -106,7 +248,7 @@
             </div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs">
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-5">
             <h3 class="font-extrabold text-rose-700 uppercase tracking-wider mb-3">Rincian Potongan</h3>
             <div class="divide-y divide-slate-100">
                 <div class="py-2 flex justify-between"><span>BPJS Kesehatan Karyawan</span><span class="font-bold tabular-nums">{{ $rp($pegawai->bpjs_kesehatan_1) }}</span></div>
@@ -116,12 +258,12 @@
                 <div class="py-2 flex justify-between"><span>Koperasi</span><span class="font-bold tabular-nums">{{ $rp($pegawai->koperasi) }}</span></div>
                 <div class="py-2 flex justify-between"><span>Pinjaman / Kasbon</span><span class="font-bold tabular-nums">{{ $rp($pegawai->pinjaman_kasbon) }}</span></div>
                 <div class="py-2 flex justify-between"><span>Potongan Absensi</span><span class="font-bold tabular-nums">{{ $rp($pegawai->potongan_absensi) }}</span></div>
-                <div class="py-2 flex justify-between"><span>Potongan Lain</span><span class="font-bold tabular-nums">{{ $rp($pegawai->potongan_lain) }}</span></div>
+                <div class="py-2 flex justify-between"><span>Potongan Lainnya</span><span class="font-bold tabular-nums">{{ $rp($pegawai->potongan_lain) }}</span></div>
                 <div class="py-2.5 flex justify-between font-extrabold text-rose-700 text-sm"><span>Total Potongan</span><span class="tabular-nums">{{ $rp($pegawai->total_potongan) }}</span></div>
             </div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs">
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-5">
             <h3 class="font-extrabold text-[#0B2A5B] uppercase tracking-wider mb-3">Iuran Tanggungan Yayasan</h3>
             <div class="divide-y divide-slate-100">
                 <div class="py-2 flex justify-between"><span>BPJS Kesehatan Yayasan</span><span class="font-bold tabular-nums">{{ $rp($pegawai->iuran_bpjs_kesehatan_4) }}</span></div>
@@ -137,23 +279,24 @@
         </div>
     </div>
 
-    {{-- Bagian Khusus SRS: Rencana Peninjauan Gaji (Terpisah dari Gaji Aktif) --}}
-    <div class="bg-white rounded-2xl border border-amber-200 shadow-2xs overflow-hidden">
-        <div class="p-5 bg-amber-50/70 border-b border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    {{-- Bagian Khusus SRS: Rencana Peninjauan Gaji --}}
+    <div class="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+        <div class="p-5 bg-slate-50/70 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
                 <div class="flex items-center gap-2">
                     <h2 class="text-sm font-extrabold text-slate-900">Rencana Peninjauan Gaji</h2>
                     @if($revStatus)
-                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#0B2A5B] text-amber-300">{{ $revStatus }}</span>
+                        <span class="px-2.5 py-0.5 rounded-full border text-[11px] font-bold {{ $revBadgeClass }}">{{ $revStatus }}</span>
                     @else
-                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-600">Belum Ada Rencana</span>
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500">Belum Ada Rencana</span>
                     @endif
                 </div>
-                <p class="text-xs text-slate-600 mt-0.5">Nilai usulan tersimpan terpisah dan tidak mengubah gaji aktif sebelum berstatus DISETUJUI dan DITERAPKAN.</p>
+                <p class="text-xs text-slate-500 mt-0.5">Nilai usulan tersimpan terpisah dan tidak mengubah gaji aktif sebelum berstatus DISETUJUI dan DITERAPKAN.</p>
             </div>
             @if($canEditReview)
                 <button type="button" @click="showReviewForm = !showReviewForm"
-                        class="px-4 py-2 rounded-xl bg-[#0B2A5B] hover:bg-blue-900 text-white text-xs font-bold cursor-pointer">
+                        style="background-color: #0B2A5B; color: #FFFFFF;"
+                        class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">
                     {{ $rev ? 'Ubah Draft Peninjauan' : '+ Buat Rencana Peninjauan' }}
                 </button>
             @endif
@@ -186,6 +329,7 @@
                                 if ($pegawai->jenis_pegawai === 'DOSEN') {
                                     $compRows[] = ['Tunjangan SERDOS', $tNow['tunjangan_serdos'] ?? 0, $tNew['tunjangan_serdos'] ?? 0];
                                 }
+                                $revSelisih = (float) ($rev['selisih_penghasilan'] ?? 0);
                             @endphp
                             @foreach($compRows as [$lbl, $nowVal, $newVal])
                                 @php $diff = (float)$newVal - (float)$nowVal; @endphp
@@ -202,8 +346,8 @@
                                 <td class="px-4 py-3 text-[#0B2A5B]">Total Penghasilan</td>
                                 <td class="px-4 py-3 text-right tabular-nums text-slate-700">{{ $rp($rev['total_penghasilan_saat_ini'] ?? 0) }}</td>
                                 <td class="px-4 py-3 text-right tabular-nums text-[#0B2A5B]">{{ $rp($rev['total_penghasilan_usulan'] ?? 0) }}</td>
-                                <td class="px-4 py-3 text-right tabular-nums text-emerald-700">
-                                    +{{ $rp($rev['selisih_penghasilan'] ?? 0) }} ({{ $rev['persentase_perubahan'] ?? 0 }}%)
+                                <td class="px-4 py-3 text-right tabular-nums {{ $revSelisih >= 0 ? 'text-emerald-700' : 'text-rose-600' }}">
+                                    {{ $revSelisih > 0 ? '+' : '' }}{{ $rp($revSelisih) }} ({{ $rev['persentase_perubahan'] ?? 0 }}%)
                                 </td>
                             </tr>
                         </tbody>
@@ -217,24 +361,23 @@
                     <div><span class="text-slate-400 block">Catatan</span><span class="text-slate-700">{{ $rev['catatan'] ?: '-' }}</span></div>
                 </div>
 
-                {{-- Tombol Workflow Status Peninjauan --}}
                 <div class="flex flex-wrap items-center gap-2 pt-2">
                     @if($revStatus === 'DRAFT')
                         <form action="{{ route('peninjauan-gaji.submit', $pegawai) }}" method="POST">
                             @csrf
-                            <button type="submit" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer">Ajukan Persetujuan (DRAFT → DIAJUKAN)</button>
+                            <button type="submit" style="background-color: #D97706; color: #FFFFFF;" class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Ajukan Persetujuan (DRAFT → DIAJUKAN)</button>
                         </form>
                     @elseif($revStatus === 'DIAJUKAN')
                         <form action="{{ route('peninjauan-gaji.approve', $pegawai) }}" method="POST">
                             @csrf
-                            <button type="submit" class="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer">Setujui Rencana (DIAJUKAN → DISETUJUI)</button>
+                            <button type="submit" style="background-color: #004B9B; color: #FFFFFF;" class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer">Setujui Rencana (DIAJUKAN → DISETUJUI)</button>
                         </form>
                         <button type="button" @click="showRejectBox = !showRejectBox" class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer">Tolak Rencana</button>
                     @elseif($revStatus === 'DISETUJUI')
                         <form action="{{ route('peninjauan-gaji.apply', $pegawai) }}" method="POST"
                               onsubmit="return confirm('Terapkan perubahan gaji ini untuk periode berlaku {{ $rev['tanggal_berlaku'] }}? Data periode sebelumnya tetap aman tidak tertimpa.')">
                             @csrf
-                            <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer">Terapkan ke Penggajian Aktif (DISETUJUI → DITERAPKAN)</button>
+                            <button type="submit" style="background-color: #059669; color: #FFFFFF;" class="px-4 py-2 rounded-xl text-xs font-bold shadow-xs cursor-pointer">Terapkan ke Penggajian Aktif (DISETUJUI → DITERAPKAN)</button>
                         </form>
                         <button type="button" @click="showRejectBox = !showRejectBox" class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer">Batalkan / Tolak</button>
                     @endif
@@ -242,64 +385,109 @@
 
                 <form x-show="showRejectBox" x-cloak action="{{ route('peninjauan-gaji.reject', $pegawai) }}" method="POST" class="p-4 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row gap-2">
                     @csrf
-                    <input type="text" name="alasan_penolakan" required placeholder="Tuliskan alasan penolakan..." class="flex-1 px-3 py-2 rounded-lg border border-rose-300 bg-white text-xs">
-                    <button type="submit" class="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer">Konfirmasi Tolak</button>
+                    <input type="text" name="alasan_penolakan" required placeholder="Tuliskan alasan penolakan..." class="flex-1 h-9 px-3 rounded-lg border border-rose-300 bg-white text-xs">
+                    <button type="submit" class="h-9 px-4 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer">Konfirmasi Tolak</button>
                 </form>
             @endif
 
-            {{-- Form Buat/Edit Draft Rencana Peninjauan --}}
+            {{-- Formulir Usulan Peninjauan Gaji (Rapi, Tanpa Singkatan Tunj.) --}}
             @if($canEditReview)
                 <form x-show="showReviewForm" x-cloak action="{{ route('peninjauan-gaji.save', $pegawai) }}" method="POST"
-                      class="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                      class="p-5 sm:p-6 rounded-2xl bg-[#F8FAFC] border border-slate-200/90 space-y-5 text-xs">
                     @csrf
-                    <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#0B2A5B]">Formulir Usulan Peninjauan Gaji (DRAFT)</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div class="pb-3 border-b border-slate-200/80">
+                        <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#0B2A5B]">Formulir Usulan Peninjauan Gaji (DRAFT)</h3>
+                        <p class="text-[11px] text-slate-500 mt-0.5">Sesuaikan nominal komponen penghasilan yang diusulkan beserta tanggal mulai berlakunya.</p>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
                         <div>
-                            <label class="block font-bold text-slate-600 mb-1">Gaji Pokok Usulan</label>
-                            <input type="number" step="1000" min="0" name="gaji_pokok_usulan" value="{{ $rev['gaji_pokok_usulan'] ?? $pegawai->gaji_pokok }}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white tabular-nums font-bold">
+                            <label class="block font-bold text-slate-700 mb-1.5">Gaji Pokok Usulan</label>
+                            <div class="flex items-center h-10 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#004B9B] focus-within:ring-2 focus-within:ring-blue-500/15">
+                                <span class="px-3 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-400 font-semibold">Rp</span>
+                                <input type="number" step="1000" min="0" name="gaji_pokok_usulan" value="{{ $rev['gaji_pokok_usulan'] ?? $pegawai->gaji_pokok }}" required
+                                       class="flex-1 min-w-0 h-full px-3 bg-transparent border-0 text-sm font-bold text-[#0B2A5B] tabular-nums focus:outline-none focus:ring-0">
+                            </div>
                         </div>
+
                         <div>
-                            <label class="block font-bold text-slate-600 mb-1">Tunj. Jabatan Usulan</label>
-                            <input type="number" step="1000" min="0" name="tunjangan_jabatan_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_jabatan'] ?? $pegawai->tunj_struktural }}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white tabular-nums">
+                            <label class="block font-bold text-slate-700 mb-1.5">Tunjangan Jabatan / Struktural</label>
+                            <div class="flex items-center h-10 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#004B9B] focus-within:ring-2 focus-within:ring-blue-500/15">
+                                <span class="px-3 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-400 font-semibold">Rp</span>
+                                <input type="number" step="1000" min="0" name="tunjangan_jabatan_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_jabatan'] ?? $pegawai->tunj_struktural }}"
+                                       class="flex-1 min-w-0 h-full px-3 bg-transparent border-0 text-sm font-semibold text-slate-800 tabular-nums focus:outline-none focus:ring-0">
+                            </div>
                         </div>
+
                         <div>
-                            <label class="block font-bold text-slate-600 mb-1">Tunj. Fungsional Usulan</label>
-                            <input type="number" step="1000" min="0" name="tunjangan_fungsional_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_fungsional'] ?? $pegawai->tunj_fungsional }}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white tabular-nums">
+                            <label class="block font-bold text-slate-700 mb-1.5">Tunjangan Fungsional</label>
+                            <div class="flex items-center h-10 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#004B9B] focus-within:ring-2 focus-within:ring-blue-500/15">
+                                <span class="px-3 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-400 font-semibold">Rp</span>
+                                <input type="number" step="1000" min="0" name="tunjangan_fungsional_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_fungsional'] ?? $pegawai->tunj_fungsional }}"
+                                       class="flex-1 min-w-0 h-full px-3 bg-transparent border-0 text-sm font-semibold text-slate-800 tabular-nums focus:outline-none focus:ring-0">
+                            </div>
                         </div>
+
                         <div>
-                            <label class="block font-bold text-slate-600 mb-1">Tunj. Kos Usulan</label>
-                            <input type="number" step="1000" min="0" name="tunjangan_kos_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_kos'] ?? $pegawai->tunj_kos }}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white tabular-nums">
+                            <label class="block font-bold text-slate-700 mb-1.5">Tunjangan Kos</label>
+                            <div class="flex items-center h-10 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#004B9B] focus-within:ring-2 focus-within:ring-blue-500/15">
+                                <span class="px-3 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-400 font-semibold">Rp</span>
+                                <input type="number" step="1000" min="0" name="tunjangan_kos_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_kos'] ?? $pegawai->tunj_kos }}"
+                                       class="flex-1 min-w-0 h-full px-3 bg-transparent border-0 text-sm font-semibold text-slate-800 tabular-nums focus:outline-none focus:ring-0">
+                            </div>
                         </div>
+
                         <div>
-                            <label class="block font-bold text-slate-600 mb-1">Tunj. Kehadiran Usulan</label>
-                            <input type="number" step="1000" min="0" name="tunjangan_kehadiran_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_kehadiran'] ?? $pegawai->tunj_kehadiran }}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white tabular-nums">
+                            <label class="block font-bold text-slate-700 mb-1.5">Tunjangan Kehadiran</label>
+                            <div class="flex items-center h-10 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#004B9B] focus-within:ring-2 focus-within:ring-blue-500/15">
+                                <span class="px-3 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-400 font-semibold">Rp</span>
+                                <input type="number" step="1000" min="0" name="tunjangan_kehadiran_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_kehadiran'] ?? $pegawai->tunj_kehadiran }}"
+                                       class="flex-1 min-w-0 h-full px-3 bg-transparent border-0 text-sm font-semibold text-slate-800 tabular-nums focus:outline-none focus:ring-0">
+                            </div>
                         </div>
+
                         <div>
-                            <label class="block font-bold text-slate-600 mb-1">Tunj. Lainnya Usulan</label>
-                            <input type="number" step="1000" min="0" name="tunjangan_lainnya_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_lainnya'] ?? $pegawai->tunj_lain }}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white tabular-nums">
+                            <label class="block font-bold text-slate-700 mb-1.5">Tunjangan Lainnya</label>
+                            <div class="flex items-center h-10 rounded-xl border border-slate-300 bg-white overflow-hidden focus-within:border-[#004B9B] focus-within:ring-2 focus-within:ring-blue-500/15">
+                                <span class="px-3 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-400 font-semibold">Rp</span>
+                                <input type="number" step="1000" min="0" name="tunjangan_lainnya_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_lainnya'] ?? $pegawai->tunj_lain }}"
+                                       class="flex-1 min-w-0 h-full px-3 bg-transparent border-0 text-sm font-semibold text-slate-800 tabular-nums focus:outline-none focus:ring-0">
+                            </div>
                         </div>
+
                         @if($pegawai->jenis_pegawai === 'DOSEN')
                             <div>
-                                <label class="block font-bold text-amber-800 mb-1">Tunj. SERDOS Usulan</label>
-                                <input type="number" step="1000" min="0" name="tunjangan_serdos_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_serdos'] ?? $pegawai->tunjangan_serdos }}" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white tabular-nums">
+                                <label class="block font-bold text-amber-800 mb-1.5">Tunjangan SERDOS Usulan</label>
+                                <div class="flex items-center h-10 rounded-xl border border-amber-300 bg-white overflow-hidden focus-within:border-amber-500 focus-within:ring-2 focus-within:ring-amber-400/20">
+                                    <span class="px-3 h-full flex items-center bg-amber-50/70 border-r border-amber-200 text-amber-700 font-semibold">Rp</span>
+                                    <input type="number" step="1000" min="0" name="tunjangan_serdos_usulan" value="{{ $rev['tunjangan_usulan']['tunjangan_serdos'] ?? $pegawai->tunjangan_serdos }}"
+                                           class="flex-1 min-w-0 h-full px-3 bg-transparent border-0 text-sm font-bold text-amber-900 tabular-nums focus:outline-none focus:ring-0">
+                                </div>
                             </div>
                         @endif
+
                         <div>
-                            <label class="block font-bold text-slate-600 mb-1">Tanggal Mulai Berlaku <span class="text-rose-500">*</span></label>
-                            <input type="date" name="tanggal_berlaku" value="{{ $rev['tanggal_berlaku'] ?? now()->addMonth()->startOfMonth()->format('Y-m-d') }}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+                            <label class="block font-bold text-slate-700 mb-1.5">Tanggal Mulai Berlaku <span class="text-rose-500">*</span></label>
+                            <input type="date" name="tanggal_berlaku" value="{{ $rev['tanggal_berlaku'] ?? now()->addMonth()->startOfMonth()->format('Y-m-d') }}" required
+                                   class="w-full h-10 px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-800 focus:border-[#004B9B] focus:ring-2 focus:ring-blue-500/15 outline-none">
                         </div>
-                        <div class="sm:col-span-2">
-                            <label class="block font-bold text-slate-600 mb-1">Alasan Peninjauan <span class="text-rose-500">*</span></label>
-                            <input type="text" name="alasan_peninjauan" value="{{ $rev['alasan_peninjauan'] ?? '' }}" required placeholder="Contoh: Penyesuaian gaji tahunan / Promosi jabatan" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+
+                        <div class="{{ $pegawai->jenis_pegawai === 'DOSEN' ? 'sm:col-span-2 lg:col-span-1' : 'sm:col-span-2' }}">
+                            <label class="block font-bold text-slate-700 mb-1.5">Alasan Peninjauan <span class="text-rose-500">*</span></label>
+                            <input type="text" name="alasan_peninjauan" value="{{ $rev['alasan_peninjauan'] ?? '' }}" required placeholder="Contoh: Penyesuaian gaji tahunan / Promosi jabatan"
+                                   class="w-full h-10 px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-800 focus:border-[#004B9B] focus:ring-2 focus:ring-blue-500/15 outline-none">
                         </div>
-                        <div class="sm:col-span-3">
-                            <label class="block font-bold text-slate-600 mb-1">Catatan Tambahan</label>
-                            <input type="text" name="catatan" value="{{ $rev['catatan'] ?? '' }}" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+
+                        <div class="sm:col-span-2 lg:col-span-3">
+                            <label class="block font-bold text-slate-700 mb-1.5">Catatan Tambahan</label>
+                            <input type="text" name="catatan" value="{{ $rev['catatan'] ?? '' }}" placeholder="Catatan opsional untuk pimpinan atau bagian keuangan..."
+                                   class="w-full h-10 px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-800 focus:border-[#004B9B] focus:ring-2 focus:ring-blue-500/15 outline-none">
                         </div>
                     </div>
-                    <div class="flex justify-end gap-2">
-                        <button type="button" @click="showReviewForm = false" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-600">Batal</button>
-                        <button type="submit" class="px-4 py-2 rounded-xl bg-[#0B2A5B] text-white text-xs font-bold cursor-pointer">Simpan DRAFT</button>
+
+                    <div class="pt-3 border-t border-slate-200/80 flex justify-end gap-2.5">
+                        <button type="button" @click="showReviewForm = false" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-slate-600 cursor-pointer">Batal</button>
+                        <button type="submit" style="background-color: #004B9B; color: #FFFFFF;" class="px-5 py-2.5 rounded-xl text-xs font-bold shadow-xs cursor-pointer">Simpan DRAFT</button>
                     </div>
                 </form>
             @endif
@@ -308,7 +496,7 @@
 
     {{-- Histori Kenaikan Gaji --}}
     @if(!empty($pegawai->histori_kenaikan_gaji))
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs">
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-6">
             <h2 class="text-sm font-extrabold text-[#0B2A5B] mb-4">Histori Kenaikan & Penerapan Gaji</h2>
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-100 text-xs">
@@ -336,5 +524,76 @@
             </div>
         </div>
     @endif
+
+    {{-- Modal Ubah / Perpanjang Jabatan Struktural (Wajib Upload SK Terbaru) --}}
+    <div x-show="skModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div @click="skModalOpen = false" class="fixed inset-0 bg-slate-900/35 backdrop-blur-xs"></div>
+        <div class="relative z-10 w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                    <h3 class="text-sm font-extrabold text-slate-900">Ubah / Perpanjang Jabatan Struktural</h3>
+                    <p class="text-[11px] text-slate-500 mt-0.5">{{ $pegawai->nama }} · SK lama otomatis tersimpan di riwayat</p>
+                </div>
+                <button type="button" @click="skModalOpen = false" class="text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
+            </div>
+            <form action="{{ route('pegawai.ubah-jabatan-struktural', $pegawai) }}" method="POST" enctype="multipart/form-data" class="p-5 space-y-4 text-xs">
+                @csrf
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1.5">Pilih Jabatan Struktural Terbaru <span class="text-rose-500">*</span></label>
+                    <div class="grid grid-cols-2 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 max-h-36 overflow-y-auto">
+                        @foreach($strukturalList as $st)
+                            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                                <input type="checkbox" name="jabatan_struktural_list[]" value="{{ $st->name }}"
+                                       x-model="skSelectedList"
+                                       class="rounded border-slate-300 text-[#004B9B]">
+                                <span>{{ $st->name }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Jenis SK</label>
+                        <select name="jenis_sk" class="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white">
+                            @foreach($jenisSkList as $jsk)
+                                <option value="{{ $jsk->name }}" @selected($jsk->name === 'SK Jabatan Struktural')>{{ $jsk->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Nomor SK Terbaru <span class="text-rose-500">*</span></label>
+                        <input type="text" name="nomor_sk" required placeholder="SK/UCIC/2026/..." class="w-full h-10 px-3 rounded-xl border border-slate-300 font-mono">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Tanggal Mulai SK <span class="text-rose-500">*</span></label>
+                        <input type="date" name="sk_mulai_tanggal" required class="w-full h-10 px-3 rounded-xl border border-slate-300">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Tanggal Selesai SK <span class="text-rose-500">*</span></label>
+                        <input type="date" name="sk_selesai_tanggal" required class="w-full h-10 px-3 rounded-xl border border-slate-300">
+                    </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                    <label class="block font-bold text-amber-900 mb-1.5">Upload File SK Terbaru (Wajib — PDF/JPG/PNG, maks 5 MB) <span class="text-rose-500">*</span></label>
+                    <input type="file" name="sk_file" required accept=".pdf,.jpg,.jpeg,.png"
+                           class="w-full text-xs text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-white file:text-[#0B2A5B] file:font-bold file:cursor-pointer">
+                </div>
+
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Catatan Perubahan (Opsional)</label>
+                    <input type="text" name="catatan_sk" placeholder="Contoh: Perpanjangan masa bakti periode 2026–2028" class="w-full h-10 px-3 rounded-xl border border-slate-300">
+                </div>
+
+                <div class="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                    <button type="button" @click="skModalOpen = false" class="px-4 py-2 rounded-lg border border-slate-200 font-semibold text-slate-600 cursor-pointer">Batal</button>
+                    <button type="submit" style="background-color: #004B9B; color: #FFFFFF;" class="px-4 py-2 rounded-lg font-bold cursor-pointer">
+                        Simpan Jabatan & Upload SK
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 @endsection

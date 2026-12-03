@@ -2,7 +2,7 @@
 
 @section('title', $pegawai->exists ? 'Edit Pegawai & Payroll' : 'Tambah Pegawai & Payroll')
 @section('page_title', $pegawai->exists ? 'Edit Data Pegawai: ' . $pegawai->nama : 'Tambah Pegawai & Payroll Baru')
-@section('page_subtitle', 'Kalkulator otomatis menghitung Penghasilan Internal, SERDOS, BPJS, THP, dan Biaya Yayasan secara real-time')
+@section('page_subtitle', 'Kalkulator otomatis menghitung Penghasilan Internal, SERDOS, Masa JAD, BPJS, THP, dan validasi upload SK Struktural')
 
 @section('header_actions')
     <a href="{{ route('pegawai.index') }}" class="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700">← Kembali</a>
@@ -10,8 +10,23 @@
 
 @section('content')
 @php
-    $selectedStruktural = old('jabatan_struktural_list', array_filter(array_map('trim', explode(',', (string) $pegawai->jabatan_struktural))));
+    $originalStruktural = $pegawai->exists
+        ? array_values(array_filter(array_map('trim', explode(',', (string) $pegawai->jabatan_struktural))))
+        : [];
+    $selectedStruktural = array_values(old('jabatan_struktural_list', $originalStruktural));
+
+    $nextLevelMap = \App\Services\DashboardAnalyticsService::JAD_NEXT_LEVEL;
+    $jadMetaList = $jafungList->map(fn ($jf) => [
+        'name' => $jf->name,
+        'code' => $jf->code,
+        'durasi_bulan' => $jf->durasi_bulan ? (int) $jf->durasi_bulan : null,
+        'peringatan_hari' => $jf->peringatan_hari ? (int) $jf->peringatan_hari : 30,
+        'description' => $jf->description,
+        'next_level' => $nextLevelMap[$jf->name] ?? null,
+    ])->values();
+
     $formSeed = [
+        'isEdit' => $pegawai->exists,
         'jenis' => old('jenis_pegawai', $pegawai->jenis_pegawai ?: 'DOSEN'),
         'periode' => old('periode', $pegawai->periode ?: $defaultPeriode),
         'fakultas_id' => (string) old('fakultas_master_id', $pegawai->fakultas_master_id ?? ''),
@@ -20,6 +35,11 @@
         'serdos' => old('serdos', $pegawai->serdos ?: 'Belum'),
         'tgl_nidn' => old('tgl_perolehan_nidn', $pegawai->tgl_perolehan_nidn?->format('Y-m-d') ?? ''),
         'tgl_masuk' => old('tanggal_masuk', $pegawai->tanggal_masuk?->format('Y-m-d') ?? ''),
+        'jad' => old('jabatan_fungsional', $pegawai->jabatan_fungsional ?? ''),
+        'tgl_masuk_jad' => old('tgl_masuk_jad', $pegawai->tgl_masuk_jad?->format('Y-m-d') ?? ''),
+        'jadList' => $jadMetaList,
+        'originalStruktural' => $originalStruktural,
+        'selectedStruktural' => $selectedStruktural,
         'gaji_pokok' => (float) old('gaji_pokok', $pegawai->gaji_pokok ?? 0),
         'tunj_fungsional' => (float) old('tunj_fungsional', $pegawai->tunj_fungsional ?? 0),
         'tunj_struktural' => (float) old('tunj_struktural', $pegawai->tunj_struktural ?? 0),
@@ -49,7 +69,9 @@
     ];
 @endphp
 
-<form method="POST" action="{{ $pegawai->exists ? route('pegawai.update', $pegawai) : route('pegawai.store') }}"
+<form method="POST"
+      action="{{ $pegawai->exists ? route('pegawai.update', $pegawai) : route('pegawai.store') }}"
+      enctype="multipart/form-data"
       x-data="pegawaiPayrollForm()"
       class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
     @csrf
@@ -57,8 +79,8 @@
 
     {{-- Kolom Kiri: Form Utama --}}
     <div class="lg:col-span-8 space-y-6">
-        {{-- Bagian 1: Jenis Pegawai, Periode & Identitas --}}
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs space-y-5">
+        {{-- Bagian 1: Identitas & Masa Kerja --}}
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-5">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
                 <div>
                     <h2 class="text-sm font-extrabold text-[#0B2A5B]">1. Identitas & Masa Kerja</h2>
@@ -66,10 +88,12 @@
                 </div>
                 <div class="inline-flex p-1 rounded-xl bg-slate-100">
                     <button type="button" @click="jenis = 'DOSEN'"
-                            :class="jenis === 'DOSEN' ? 'bg-[#0B2A5B] text-white shadow-xs' : 'text-slate-600'"
+                            :style="jenis === 'DOSEN' ? 'background-color: #0B2A5B; color: #FFFFFF;' : ''"
+                            :class="jenis === 'DOSEN' ? 'shadow-xs' : 'text-slate-600'"
                             class="px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer">DOSEN</button>
                     <button type="button" @click="jenis = 'TENDIK'"
-                            :class="jenis === 'TENDIK' ? 'bg-[#0B2A5B] text-white shadow-xs' : 'text-slate-600'"
+                            :style="jenis === 'TENDIK' ? 'background-color: #0B2A5B; color: #FFFFFF;' : ''"
+                            :class="jenis === 'TENDIK' ? 'shadow-xs' : 'text-slate-600'"
                             class="px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer">TENDIK</button>
                 </div>
                 <input type="hidden" name="jenis_pegawai" :value="jenis">
@@ -100,23 +124,23 @@
                     <label class="block text-xs font-bold text-slate-600 mb-1.5">Tanggal Perolehan NIDN <span class="text-rose-500">*</span></label>
                     <input type="date" name="tgl_perolehan_nidn" x-model="tglNidn" :required="jenis === 'DOSEN'"
                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                    <p class="text-[11px] text-blue-700 mt-1">Dasar masa kerja Dosen: <strong x-text="masaKerjaPreview"></strong></p>
+                    <p class="text-[11px] text-[#004B9B] mt-1">Dasar masa kerja Dosen: <strong x-text="masaKerjaPreview"></strong></p>
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-600 mb-1.5">Tanggal Masuk Kerja <span x-show="jenis === 'TENDIK'" class="text-rose-500">*</span></label>
                     <input type="date" name="tanggal_masuk" x-model="tglMasuk" :required="jenis === 'TENDIK'"
                            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                    <p x-show="jenis === 'TENDIK'" class="text-[11px] text-blue-700 mt-1">Dasar masa kerja Tendik: <strong x-text="masaKerjaPreview"></strong></p>
+                    <p x-show="jenis === 'TENDIK'" class="text-[11px] text-[#004B9B] mt-1">Dasar masa kerja Tendik: <strong x-text="masaKerjaPreview"></strong></p>
                 </div>
             </div>
         </div>
 
-        {{-- Bagian 2: Penempatan, Status Kepegawaian, Jabatan & SK --}}
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs space-y-5">
-            <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100">2. Penempatan, Status & Jabatan</h2>
+        {{-- Bagian 2: Penempatan, JAD (Otomatis Tampil Standar), Jabatan Struktural & Upload SK --}}
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-5">
+            <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100">2. Penempatan, JAD & Dokumen SK Struktural</h2>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {{-- Khusus Dosen: Fakultas & Prodi Berjenjang --}}
+                {{-- Fakultas & Prodi (Khusus Dosen) --}}
                 <div x-show="jenis === 'DOSEN'">
                     <label class="block text-xs font-bold text-slate-600 mb-1.5">Fakultas <span class="text-rose-500">*</span></label>
                     <select name="fakultas_master_id" x-model="fakultasId" @change="prodiId = ''" :required="jenis === 'DOSEN'"
@@ -138,7 +162,7 @@
                     </select>
                 </div>
 
-                {{-- Unit Kerja (Wajib Tendik, Opsional Dosen) --}}
+                {{-- Unit Kerja --}}
                 <div :class="jenis === 'TENDIK' ? 'sm:col-span-2' : ''">
                     <label class="block text-xs font-bold text-slate-600 mb-1.5">Unit Kerja <span x-show="jenis === 'TENDIK'" class="text-rose-500">*</span></label>
                     <select name="unit_master_id" :required="jenis === 'TENDIK'" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
@@ -175,24 +199,68 @@
                     </select>
                 </div>
 
-                {{-- Atribut Akademik Dosen --}}
-                <div x-show="jenis === 'DOSEN'">
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5">Jabatan Akademik Dosen (JAD)</label>
-                    <select name="jabatan_fungsional" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                        <option value="">-- Pilih JAD --</option>
-                        @foreach($jafungList as $jf)
-                            <option value="{{ $jf->name }}" @selected(old('jabatan_fungsional', $pegawai->jabatan_fungsional) === $jf->name)>{{ $jf->name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div x-show="jenis === 'DOSEN'">
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5">Pangkat / Golongan</label>
-                    <select name="pangkat_golongan" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                        <option value="">-- Pilih Pangkat/Golongan --</option>
-                        @foreach($pangkatList as $pg)
-                            <option value="{{ $pg->name }}" @selected(old('pangkat_golongan', $pegawai->pangkat_golongan) === $pg->name)>{{ $pg->name }}</option>
-                        @endforeach
-                    </select>
+                {{-- Blok Jabatan Akademik Dosen (JAD) dengan Info Standar Otomatis --}}
+                <div x-show="jenis === 'DOSEN'" class="sm:col-span-2 p-4 rounded-xl bg-blue-50/60 border border-blue-200/80 space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-[#0B2A5B] mb-1.5">Jabatan Akademik Dosen (JAD)</label>
+                            <select name="jabatan_fungsional" x-model="jad" class="w-full px-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-sm font-semibold text-slate-800">
+                                <option value="">-- Pilih JAD --</option>
+                                @foreach($jafungList as $jf)
+                                    <option value="{{ $jf->name }}">{{ $jf->name }} ({{ $jf->code }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-[#0B2A5B] mb-1.5">
+                                Tanggal Masuk / TMT JAD <span x-show="jad !== ''" class="text-rose-500">*</span>
+                            </label>
+                            <input type="date" name="tgl_masuk_jad" x-model="tglMasukJad" :required="jenis === 'DOSEN' && jad !== ''"
+                                   class="w-full px-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-[#0B2A5B] mb-1.5">Pangkat / Golongan</label>
+                            <select name="pangkat_golongan" class="w-full px-3.5 py-2.5 rounded-xl border border-blue-200 bg-white text-sm">
+                                <option value="">-- Pilih Pangkat/Golongan --</option>
+                                @foreach($pangkatList as $pg)
+                                    <option value="{{ $pg->name }}" @selected(old('pangkat_golongan', $pegawai->pangkat_golongan) === $pg->name)>{{ $pg->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+
+                    {{-- Kartu Informasi Otomatis Standar JAD saat JAD dipilih --}}
+                    <div x-show="selectedJadInfo" x-cloak class="p-3.5 rounded-xl bg-white border border-blue-200/80 text-xs space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2 py-0.5 rounded-md bg-[#0B2A5B] text-amber-300 font-bold text-[10px]" x-text="selectedJadInfo?.code"></span>
+                                <span class="font-extrabold text-[#0B2A5B]" x-text="selectedJadInfo?.name"></span>
+                                <span class="text-slate-500" x-text="selectedJadInfo?.description ? '· ' + selectedJadInfo.description : ''"></span>
+                            </div>
+                            <span x-show="jadLiveSummary.status"
+                                  class="px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                                  :class="jadLiveSummary.tone === 'emerald' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : (jadLiveSummary.tone === 'amber' ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-blue-50 text-[#004B9B] border border-blue-200')"
+                                  x-text="jadLiveSummary.status"></span>
+                        </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+                            <div>
+                                <div class="text-[10px] text-slate-400 uppercase font-semibold">Standar Masa JAD</div>
+                                <div class="font-bold text-slate-800 mt-0.5" x-text="selectedJadInfo?.durasi_bulan ? (selectedJadInfo.durasi_bulan + ' bulan') : 'Jenjang Puncak'"></div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] text-slate-400 uppercase font-semibold">Pengingat Dashboard</div>
+                                <div class="font-bold text-amber-700 mt-0.5" x-text="selectedJadInfo?.durasi_bulan ? ('H-' + selectedJadInfo.peringatan_hari + ' hari') : '—'"></div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] text-slate-400 uppercase font-semibold">Masa JAD Berjalan</div>
+                                <div class="font-bold text-[#004B9B] mt-0.5" x-text="jadLiveSummary.masaLabel"></div>
+                            </div>
+                            <div>
+                                <div class="text-[10px] text-slate-400 uppercase font-semibold">Target Naik Jabatan</div>
+                                <div class="font-bold text-slate-800 mt-0.5" x-text="jadLiveSummary.targetDate"></div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 {{-- SERDOS Khusus Dosen --}}
@@ -212,22 +280,77 @@
                     </div>
                 </div>
 
-                {{-- Rangkap Jabatan Struktural --}}
-                <div class="sm:col-span-2">
-                    <label class="block text-xs font-bold text-slate-600 mb-2">Jabatan Struktural (Mendukung Rangkap Jabatan)</label>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                        @foreach($strukturalList as $st)
-                            <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                                <input type="checkbox" name="jabatan_struktural_list[]" value="{{ $st->name }}"
-                                       @checked(in_array($st->name, $selectedStruktural, true))
-                                       class="rounded border-slate-300 text-[#0B2A5B]">
-                                <span>{{ $st->name }}</span>
+                {{-- Rangkap Jabatan Struktural + Dokumentasi SK Wajib Upload --}}
+                <div class="sm:col-span-2 p-4 rounded-xl bg-slate-50 border border-slate-200/90 space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-[#0B2A5B] mb-2">Jabatan Struktural (Mendukung Rangkap Jabatan)</label>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-white border border-slate-200">
+                            @foreach($strukturalList as $st)
+                                <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                                    <input type="checkbox" name="jabatan_struktural_list[]" value="{{ $st->name }}"
+                                           x-model="selectedStruktural"
+                                           class="rounded border-slate-300 text-[#004B9B]">
+                                    <span>{{ $st->name }}</span>
+                                </label>
+                            @endforeach
+                        </div>
+                    </div>
+
+                    {{-- Peringatan Wajib Upload SK saat Jabatan Struktural ditetapkan atau berubah --}}
+                    <div x-show="isSkRequired" x-cloak class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 font-medium">
+                        <strong>Wajib Upload SK:</strong> Anda menetapkan atau mengubah Jabatan Struktural. Mohon lengkapi <strong>Nomor SK</strong>, <strong>Tanggal Mulai SK</strong>, <strong>Tanggal Selesai SK</strong>, dan <strong>upload file SK terbaru</strong> di bawah ini.
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1.5">Jenis SK</label>
+                            <select name="jenis_sk" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+                                <option value="">-- Pilih Jenis SK --</option>
+                                @foreach($jenisSkList as $sk)
+                                    <option value="{{ $sk->name }}" @selected(old('jenis_sk', $pegawai->jenis_sk ?: 'SK Jabatan Struktural') === $sk->name)>{{ $sk->name }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1.5">
+                                Nomor SK <span x-show="isSkRequired" class="text-rose-500">*</span>
                             </label>
-                        @endforeach
+                            <input type="text" name="nomor_sk" value="{{ old('nomor_sk', $pegawai->nomor_sk) }}" :required="isSkRequired" placeholder="SK/UCIC/2026/..."
+                                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1.5">
+                                Tanggal Mulai SK <span x-show="isSkRequired" class="text-rose-500">*</span>
+                            </label>
+                            <input type="date" name="sk_mulai_tanggal" value="{{ old('sk_mulai_tanggal', $pegawai->sk_mulai_tanggal?->format('Y-m-d')) }}" :required="isSkRequired"
+                                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-600 mb-1.5">
+                                Tanggal Selesai SK <span x-show="isSkRequired" class="text-rose-500">*</span>
+                            </label>
+                            <input type="date" name="sk_selesai_tanggal" value="{{ old('sk_selesai_tanggal', $pegawai->sk_selesai_tanggal?->format('Y-m-d')) }}" :required="isSkRequired"
+                                   class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-bold text-slate-600 mb-1.5">
+                                Upload File SK (PDF, JPG, PNG · maks 5 MB) <span x-show="isSkRequired" class="text-rose-500">*</span>
+                            </label>
+                            <input type="file" name="sk_file" :required="isSkRequired" accept=".pdf,.jpg,.jpeg,.png"
+                                   class="w-full text-xs text-slate-700 bg-white border border-slate-300 rounded-xl p-2 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-50 file:text-[#004B9B] file:font-bold file:cursor-pointer">
+                            @if($pegawai->exists && $pegawai->sk_file_path)
+                                <div class="mt-2 flex items-center gap-2 text-xs text-slate-600">
+                                    <span>File SK tersimpan saat ini:</span>
+                                    <a href="{{ route('pegawai.sk-file', $pegawai) }}" target="_blank" class="font-bold text-[#004B9B] hover:underline">
+                                        {{ $pegawai->sk_file_name ?: 'Lihat Dokumen SK' }} →
+                                    </a>
+                                </div>
+                            @endif
+                        </div>
                     </div>
                 </div>
 
-                {{-- Tugas Tambahan & Dokumentasi SK --}}
+                {{-- Tugas Tambahan & Pajak --}}
                 <div class="sm:col-span-2">
                     <label class="block text-xs font-bold text-slate-600 mb-1.5">Tugas Tambahan Fungsional</label>
                     <input type="text" name="tugas_tambahan_fungsional" list="tugasTambahanOptions"
@@ -239,21 +362,6 @@
                             <option value="{{ $tt->name }}">
                         @endforeach
                     </datalist>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5">Jenis SK Dokumentasi</label>
-                    <select name="jenis_sk" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm">
-                        <option value="">-- Pilih Jenis SK --</option>
-                        @foreach($jenisSkList as $sk)
-                            <option value="{{ $sk->name }}" @selected(old('jenis_sk', $pegawai->jenis_sk) === $sk->name)>{{ $sk->name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5">Nomor SK</label>
-                    <input type="text" name="nomor_sk" value="{{ old('nomor_sk', $pegawai->nomor_sk) }}" placeholder="SK/UCIC/2026/..."
-                           class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono">
                 </div>
 
                 <div>
@@ -274,7 +382,7 @@
         </div>
 
         {{-- Bagian 3: Komponen Penghasilan Internal (CIC) & Rincian Dinamis --}}
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs space-y-5">
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-5">
             <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100">3. Komponen Penghasilan Internal (CIC)</h2>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -301,7 +409,7 @@
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex-1">
                         <label class="block text-xs font-bold text-slate-700">Tunjangan Fungsional (Rp)</label>
-                        <span x-show="rincian.tunj_fungsional.length > 0" class="text-[10px] font-bold text-blue-700">Terkunci otomatis — dihitung dari total rincian di bawah</span>
+                        <span x-show="rincian.tunj_fungsional.length > 0" class="text-[10px] font-bold text-[#004B9B]">Terkunci otomatis — dihitung dari total rincian di bawah</span>
                     </div>
                     <button type="button" @click="addRow('tunj_fungsional')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer">+ Rincian</button>
                 </div>
@@ -325,7 +433,7 @@
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex-1">
                         <label class="block text-xs font-bold text-slate-700">Tunjangan Struktural / Jabatan (Rp)</label>
-                        <span x-show="rincian.tunj_struktural.length > 0" class="text-[10px] font-bold text-blue-700">Terkunci otomatis — dihitung dari total rincian</span>
+                        <span x-show="rincian.tunj_struktural.length > 0" class="text-[10px] font-bold text-[#004B9B]">Terkunci otomatis — dihitung dari total rincian</span>
                     </div>
                     <button type="button" @click="addRow('tunj_struktural')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer">+ Rincian</button>
                 </div>
@@ -426,7 +534,7 @@
         </div>
 
         {{-- Bagian 4: Potongan Manual & Rekening --}}
-        <div class="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-2xs space-y-5">
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-5">
             <h2 class="text-sm font-extrabold text-[#0B2A5B] pb-3 border-b border-slate-100">4. Potongan & Rekening Pembayaran</h2>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -474,9 +582,9 @@
     </div>
 
     {{-- Kolom Kanan: Sticky Live Payroll Preview Card --}}
-    <div class="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
-        <div class="bg-white rounded-2xl border border-slate-200/90 shadow-md shadow-slate-200/60 overflow-hidden">
-            <div class="p-5 bg-[#0B2A5B] text-white">
+    <div class="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-md shadow-slate-200/60 overflow-hidden">
+            <div style="background-color: #0B2A5B;" class="p-5 text-white">
                 <div class="flex items-center justify-between">
                     <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Live Payroll Simulator</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
@@ -534,7 +642,8 @@
                 </div>
 
                 <button type="submit"
-                        class="w-full py-3 px-4 rounded-xl bg-[#0B2A5B] hover:bg-blue-900 text-white font-bold text-sm shadow-sm transition cursor-pointer">
+                        style="background-color: #004B9B; color: #FFFFFF;"
+                        class="w-full py-3 px-4 rounded-xl font-bold text-sm shadow-sm transition cursor-pointer">
                     {{ $pegawai->exists ? 'Simpan Perubahan Payroll' : 'Simpan Data Pegawai & Payroll' }}
                 </button>
             </div>
@@ -548,6 +657,7 @@
 window.__pegawaiFormSeed = @json($formSeed);
 document.addEventListener('alpine:init', () => {
     Alpine.data('pegawaiPayrollForm', () => ({
+        isEdit: window.__pegawaiFormSeed.isEdit,
         jenis: window.__pegawaiFormSeed.jenis,
         periode: window.__pegawaiFormSeed.periode,
         fakultasId: window.__pegawaiFormSeed.fakultas_id,
@@ -556,6 +666,11 @@ document.addEventListener('alpine:init', () => {
         serdos: window.__pegawaiFormSeed.serdos,
         tglNidn: window.__pegawaiFormSeed.tgl_nidn,
         tglMasuk: window.__pegawaiFormSeed.tgl_masuk,
+        jad: window.__pegawaiFormSeed.jad,
+        tglMasukJad: window.__pegawaiFormSeed.tgl_masuk_jad,
+        jadList: window.__pegawaiFormSeed.jadList,
+        originalStruktural: window.__pegawaiFormSeed.originalStruktural,
+        selectedStruktural: window.__pegawaiFormSeed.selectedStruktural,
         gajiPokok: window.__pegawaiFormSeed.gaji_pokok,
         tunjFungsional: window.__pegawaiFormSeed.tunj_fungsional,
         tunjStruktural: window.__pegawaiFormSeed.tunj_struktural,
@@ -582,12 +697,75 @@ document.addEventListener('alpine:init', () => {
         get isBpjsEligible() {
             return Boolean(this.bpjsMap[String(this.statusKepegawaianId)]);
         },
+        get selectedJadInfo() {
+            if (!this.jad) return null;
+            return this.jadList.find(j => j.name === this.jad) || null;
+        },
+        get jadLiveSummary() {
+            const info = this.selectedJadInfo;
+            if (!info || !this.tglMasukJad || !this.periode) {
+                return { masaLabel: 'Isi TMT JAD', targetDate: info?.durasi_bulan ? 'Menunggu TMT' : '—', status: '', tone: 'blue' };
+            }
+            const [py, pm] = this.periode.split('-').map(Number);
+            const endMonth = new Date(py, pm, 0);
+            const start = new Date(this.tglMasukJad + 'T00:00:00');
+            if (start > endMonth) {
+                return { masaLabel: 'Belum mulai', targetDate: '—', status: 'Belum mulai', tone: 'blue' };
+            }
+            let years = endMonth.getFullYear() - start.getFullYear();
+            let months = endMonth.getMonth() - start.getMonth();
+            if (endMonth.getDate() < start.getDate()) months--;
+            if (months < 0) { years--; months += 12; }
+            const totalMonths = Math.max(0, years) * 12 + Math.max(0, months);
+            const masaLabel = `${Math.max(0, years)} thn ${Math.max(0, months)} bln (${totalMonths} bln)`;
+
+            if (!info.durasi_bulan) {
+                return { masaLabel, targetDate: 'Jabatan Puncak', status: 'Jabatan Puncak', tone: 'blue' };
+            }
+
+            const target = new Date(start.getTime());
+            target.setMonth(target.getMonth() + Number(info.durasi_bulan));
+            const targetDate = target.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const sisaHari = Math.round((target - today) / (1000 * 60 * 60 * 24));
+
+            if (sisaHari <= 0) {
+                return {
+                    masaLabel,
+                    targetDate,
+                    status: info.next_level ? `Layak Naik ke ${info.next_level}` : 'Memenuhi Standar',
+                    tone: 'emerald',
+                };
+            }
+            if (sisaHari <= Number(info.peringatan_hari || 30)) {
+                return {
+                    masaLabel,
+                    targetDate,
+                    status: `H-${sisaHari} hari (Masuk Dashboard)`,
+                    tone: 'amber',
+                };
+            }
+            return {
+                masaLabel,
+                targetDate,
+                status: `Berjalan (${sisaHari} hari lagi)`,
+                tone: 'blue',
+            };
+        },
+        get isSkRequired() {
+            const curr = [...(this.selectedStruktural || [])].map(s => String(s).trim()).filter(Boolean).sort().join('|');
+            if (!curr) return false;
+            if (!this.isEdit) return true;
+            const orig = [...(this.originalStruktural || [])].map(s => String(s).trim()).filter(Boolean).sort().join('|');
+            return curr !== orig;
+        },
         get masaKerjaPreview() {
             const refDate = this.jenis === 'DOSEN' ? this.tglNidn : this.tglMasuk;
             if (!refDate || !this.periode) return 'Isi tanggal & periode';
             const [y, m] = this.periode.split('-').map(Number);
             const endMonth = new Date(y, m, 0);
-            const start = new Date(refDate);
+            const start = new Date(refDate + 'T00:00:00');
             if (start > endMonth) return 'Belum mulai';
             let years = endMonth.getFullYear() - start.getFullYear();
             let months = endMonth.getMonth() - start.getMonth();

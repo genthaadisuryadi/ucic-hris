@@ -6,10 +6,13 @@ use App\Exports\PayrollRekapExport;
 use App\Models\DataPegawai;
 use App\Models\MasterData;
 use App\Services\AuditLogger;
+use App\Services\DashboardAnalyticsService;
 use App\Services\PegawaiWorkflow;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
@@ -19,7 +22,8 @@ use Symfony\Component\HttpFoundation\Response;
 class PegawaiController extends Controller
 {
     public function __construct(
-        private readonly PegawaiWorkflow $workflow
+        private readonly PegawaiWorkflow $workflow,
+        private readonly DashboardAnalyticsService $analytics
     ) {}
 
     public function index(Request $request): View
@@ -75,7 +79,17 @@ class PegawaiController extends Controller
             'updater:id,name',
         ]);
 
-        return view('pegawai.show', compact('pegawai'));
+        $jadStandards = MasterData::category('jabatan_fungsional')
+            ->get(['name', 'code', 'durasi_bulan', 'peringatan_hari', 'description'])
+            ->keyBy('name');
+
+        $referenceDate = Carbon::createFromFormat('Y-m', $pegawai->periode)->endOfMonth()->startOfDay();
+        $this->analytics->enrichEmployeeRow($pegawai, $jadStandards, $referenceDate, now()->startOfDay());
+
+        $strukturalList = MasterData::category('jabatan_struktural')->active()->orderBy('name')->get();
+        $jenisSkList = MasterData::category('jenis_sk')->active()->orderBy('name')->get();
+
+        return view('pegawai.show', compact('pegawai', 'strukturalList', 'jenisSkList'));
     }
 
     public function edit(DataPegawai $pegawai): View
@@ -93,6 +107,27 @@ class PegawaiController extends Controller
         return redirect()
             ->route('pegawai.show', $updated)
             ->with('status', "Perubahan data payroll {$updated->nama} ({$updated->periode}) berhasil disimpan.");
+    }
+
+    public function updateJabatanStruktural(Request $request, DataPegawai $pegawai): RedirectResponse
+    {
+        $updated = $this->workflow->updateJabatanStruktural($request, $pegawai);
+
+        return back()->with(
+            'status',
+            "Jabatan struktural {$updated->nama} berhasil diperbarui menjadi \"{$updated->jabatan_struktural}\" dengan SK terbaru ({$updated->nomor_sk})."
+        );
+    }
+
+    public function downloadSkFile(DataPegawai $pegawai): BinaryFileResponse
+    {
+        abort_unless($pegawai->sk_file_path && Storage::disk('public')->exists($pegawai->sk_file_path), 404, 'File SK tidak ditemukan.');
+
+        $fullPath = Storage::disk('public')->path($pegawai->sk_file_path);
+
+        return response()->file($fullPath, [
+            'Content-Disposition' => 'inline; filename="'.($pegawai->sk_file_name ?: basename($fullPath)).'"',
+        ]);
     }
 
     public function destroy(DataPegawai $pegawai): RedirectResponse
@@ -187,7 +222,7 @@ class PegawaiController extends Controller
             'statusKepegawaianList' => MasterData::category('status_kepegawaian')->active()->orderBy('name')->get(),
             'statusKeaktifanList' => MasterData::category('status_keaktifan')->active()->orderBy('name')->get(),
             'jenjangList' => MasterData::category('jenjang_pendidikan')->active()->orderBy('name')->get(),
-            'jafungList' => MasterData::category('jabatan_fungsional')->active()->orderBy('name')->get(),
+            'jafungList' => MasterData::category('jabatan_fungsional')->active()->orderBy('id')->get(),
             'pangkatList' => MasterData::category('pangkat_golongan')->active()->orderBy('name')->get(),
             'strukturalList' => MasterData::category('jabatan_struktural')->active()->orderBy('name')->get(),
             'tugasTambahanList' => MasterData::category('tugas_tambahan_fungsional')->active()->orderBy('name')->get(),

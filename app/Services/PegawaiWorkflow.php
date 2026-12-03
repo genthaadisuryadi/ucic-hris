@@ -7,6 +7,7 @@ use App\Models\MasterData;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -20,6 +21,17 @@ class PegawaiWorkflow
     {
         $isDosen = $request->input('jenis_pegawai') === 'DOSEN';
         $periodeCode = trim((string) $request->input('periode'));
+
+        // Hitung calon jabatan struktural baru untuk mendeteksi perubahan jabatan
+        $incomingStruktural = $this->resolveJabatanStruktural(
+            $request->input('jabatan_struktural_list'),
+            $request->input('jabatan_struktural')
+        );
+        $oldStruktural = $pegawai ? trim((string) $pegawai->jabatan_struktural) : '';
+        $hasStruktural = $incomingStruktural !== null && $incomingStruktural !== '';
+        $isStrukturalChanged = $pegawai === null
+            ? $hasStruktural
+            : ($hasStruktural && $incomingStruktural !== $oldStruktural);
 
         $validated = $request->validate([
             'jenis_pegawai' => ['required', Rule::in(['DOSEN', 'TENDIK'])],
@@ -44,11 +56,9 @@ class PegawaiWorkflow
                     : null,
             ]),
 
-            // SRS: Masa kerja Dosen berdasarkan tgl_perolehan_nidn; Tendik berdasarkan tanggal_masuk
             'tgl_perolehan_nidn' => [$isDosen ? 'required' : 'nullable', 'date', 'before_or_equal:today'],
             'tanggal_masuk' => [$isDosen ? 'nullable' : 'required', 'date', 'before_or_equal:today'],
 
-            // Organisasi (unit opsional untuk Dosen, wajib untuk Tendik; fakultas & prodi wajib untuk Dosen)
             'unit_master_id' => [
                 $isDosen ? 'nullable' : 'required',
                 'integer',
@@ -69,7 +79,6 @@ class PegawaiWorkflow
                     ->whereNull('deleted_at'),
             ],
 
-            // Status & Pendidikan
             'status_kepegawaian_master_id' => [
                 'required',
                 'integer',
@@ -86,21 +95,40 @@ class PegawaiWorkflow
                 Rule::exists('master_data', 'id')->where('category', 'jenjang_pendidikan')->where('is_active', true)->whereNull('deleted_at'),
             ],
 
-            // Akademik, Rangkap Jabatan, Tugas Tambahan, SK & Pajak
+            // JAD + Tanggal Masuk JAD
             'jabatan_fungsional' => ['nullable', 'string', 'max:40'],
+            'tgl_masuk_jad' => [
+                ($isDosen && $request->filled('jabatan_fungsional')) ? 'required' : 'nullable',
+                'date',
+                'before_or_equal:today',
+            ],
             'pangkat_golongan' => ['nullable', 'string', 'max:50'],
             'jabatan_struktural' => ['nullable', 'string', 'max:255'],
             'jabatan_struktural_list' => ['nullable', 'array'],
             'jabatan_struktural_list.*' => ['string', 'max:100'],
             'tugas_tambahan_fungsional' => ['nullable', 'string', 'max:1000'],
+
+            // SK Struktural — wajib isi tanggal & upload file SK jika jabatan struktural diisi/diubah
             'jenis_sk' => ['nullable', 'string', 'max:100'],
-            'nomor_sk' => ['nullable', 'string', 'max:100'],
+            'nomor_sk' => [$isStrukturalChanged ? 'required' : 'nullable', 'string', 'max:100'],
+            'sk_mulai_tanggal' => [$isStrukturalChanged ? 'required' : 'nullable', 'date'],
+            'sk_selesai_tanggal' => [
+                $isStrukturalChanged ? 'required' : 'nullable',
+                'date',
+                'after_or_equal:sk_mulai_tanggal',
+            ],
+            'sk_file' => [
+                $isStrukturalChanged ? 'required' : 'nullable',
+                'file',
+                'mimes:pdf,jpg,jpeg,png',
+                'max:5120',
+            ],
+
             'serdos' => ['nullable', Rule::in(['Sudah', 'Belum'])],
             'tunjangan_serdos' => ['nullable', 'numeric', 'min:0'],
             'status_ptkp' => ['nullable', 'string', 'max:10'],
             'npwp_nik' => ['nullable', 'string', 'max:30'],
 
-            // Komponen Bruto
             'gaji_pokok' => ['required', 'numeric', 'min:0'],
             'tunj_fungsional' => ['nullable', 'numeric', 'min:0'],
             'tunj_struktural' => ['nullable', 'numeric', 'min:0'],
@@ -111,7 +139,6 @@ class PegawaiWorkflow
             'honor_bimbingan_penguji' => ['nullable', 'numeric', 'min:0'],
             'tunj_lain' => ['nullable', 'numeric', 'min:0'],
 
-            // 6 Rincian Dinamis JSON
             'tunj_fungsional_rincian' => ['nullable', 'array'],
             'tunj_fungsional_rincian.*.keterangan' => ['nullable', 'string', 'max:200'],
             'tunj_fungsional_rincian.*.nominal' => ['nullable', 'numeric', 'min:0'],
@@ -137,14 +164,12 @@ class PegawaiWorkflow
             'tunj_lain_rincian.*.keterangan' => ['nullable', 'string', 'max:200'],
             'tunj_lain_rincian.*.nominal' => ['nullable', 'numeric', 'min:0'],
 
-            // Potongan Manual
             'pph21' => ['nullable', 'numeric', 'min:0'],
             'koperasi' => ['nullable', 'numeric', 'min:0'],
             'pinjaman_kasbon' => ['nullable', 'numeric', 'min:0'],
             'potongan_absensi' => ['nullable', 'numeric', 'min:0'],
             'potongan_lain' => ['nullable', 'numeric', 'min:0'],
 
-            // Pembayaran
             'nama_bank' => ['nullable', 'string', 'max:50'],
             'no_rekening' => ['nullable', 'string', 'max:30'],
             'atas_nama_rekening' => ['nullable', 'string', 'max:150'],
@@ -156,9 +181,16 @@ class PegawaiWorkflow
             'nidn_nidk_nuptk.unique' => 'NIDN/NIDK/NUPTK sudah terdaftar pada periode ini.',
             'tgl_perolehan_nidn.required' => 'Tanggal perolehan NIDN wajib diisi untuk menghitung masa kerja Dosen.',
             'tanggal_masuk.required' => 'Tanggal masuk wajib diisi untuk menghitung masa kerja Tendik.',
+            'tgl_masuk_jad.required' => 'Tanggal masuk / TMT JAD wajib diisi jika Jabatan Akademik dipilih.',
+            'nomor_sk.required' => 'Nomor SK wajib diisi saat menetapkan atau mengubah Jabatan Struktural.',
+            'sk_mulai_tanggal.required' => 'Tanggal mulai SK wajib diisi saat menetapkan atau mengubah Jabatan Struktural.',
+            'sk_selesai_tanggal.required' => 'Tanggal selesai SK wajib diisi saat menetapkan atau mengubah Jabatan Struktural.',
+            'sk_selesai_tanggal.after_or_equal' => 'Tanggal selesai SK tidak boleh lebih awal dari tanggal mulai SK.',
+            'sk_file.required' => 'File SK wajib di-upload setiap kali menetapkan atau mengubah Jabatan Struktural.',
+            'sk_file.mimes' => 'File SK wajib berformat PDF, JPG, JPEG, atau PNG (maksimal 5 MB).',
         ]);
 
-        return DB::transaction(function () use ($validated, $pegawai, $request, $isDosen) {
+        return DB::transaction(function () use ($validated, $pegawai, $request, $isDosen, $incomingStruktural, $isStrukturalChanged) {
             $params = MasterData::getPayrollParameters();
             $tarifSks = (float) $params['tarif_sks_kelebihan'];
 
@@ -166,24 +198,35 @@ class PegawaiWorkflow
             $statusKeaktifan = MasterData::findOrFail($validated['status_keaktifan_master_id']);
             $jenjang = MasterData::findOrFail($validated['jenjang_pendidikan_master_id']);
 
-            $unit = ! empty($validated['unit_master_id'])
-                ? MasterData::findOrFail($validated['unit_master_id'])
-                : null;
-            $fakultas = $isDosen && ! empty($validated['fakultas_master_id'])
-                ? MasterData::findOrFail($validated['fakultas_master_id'])
-                : null;
-            $prodi = $isDosen && ! empty($validated['program_studi_master_id'])
-                ? MasterData::findOrFail($validated['program_studi_master_id'])
-                : null;
+            $unit = ! empty($validated['unit_master_id']) ? MasterData::findOrFail($validated['unit_master_id']) : null;
+            $fakultas = $isDosen && ! empty($validated['fakultas_master_id']) ? MasterData::findOrFail($validated['fakultas_master_id']) : null;
+            $prodi = $isDosen && ! empty($validated['program_studi_master_id']) ? MasterData::findOrFail($validated['program_studi_master_id']) : null;
 
-            // Gabungkan multi jabatan struktural jika dipilih via checkbox/list
-            $jabatanStruktural = $validated['jabatan_struktural'] ?? null;
-            if (! empty($validated['jabatan_struktural_list'])) {
-                $joined = implode(', ', array_unique(array_filter($validated['jabatan_struktural_list'])));
-                $jabatanStruktural = mb_substr($joined, 0, 255);
+            // Upload file SK baru & arsipkan histori SK lama jika berubah
+            $skFilePath = $pegawai?->sk_file_path;
+            $skFileName = $pegawai?->sk_file_name;
+            $historiSk = $pegawai?->histori_sk_struktural ?? [];
+
+            if ($pegawai !== null && $isStrukturalChanged && ! empty($pegawai->jabatan_struktural)) {
+                $historiSk[] = [
+                    'jabatan_struktural' => $pegawai->jabatan_struktural,
+                    'jenis_sk' => $pegawai->jenis_sk,
+                    'nomor_sk' => $pegawai->nomor_sk,
+                    'sk_mulai_tanggal' => $pegawai->sk_mulai_tanggal?->format('Y-m-d'),
+                    'sk_selesai_tanggal' => $pegawai->sk_selesai_tanggal?->format('Y-m-d'),
+                    'sk_file_path' => $pegawai->sk_file_path,
+                    'sk_file_name' => $pegawai->sk_file_name,
+                    'diganti_pada' => now()->toDateTimeString(),
+                ];
             }
 
-            // Normalisasi & agregasi 6 rincian JSON
+            if ($request->hasFile('sk_file')) {
+                $file = $request->file('sk_file');
+                $skFilePath = Storage::disk('public')->putFile('sk-struktural', $file);
+                $skFileName = $file->getClientOriginalName();
+            }
+
+            // Normalisasi 6 rincian JSON
             $tunjFungsionalRincian = $this->normalizeNominalRows($validated['tunj_fungsional_rincian'] ?? []);
             $tunjStrukturalRincian = $this->normalizeNominalRows($validated['tunj_struktural_rincian'] ?? []);
             $tunjLainRincian = $this->normalizeNominalRows($validated['tunj_lain_rincian'] ?? []);
@@ -236,10 +279,17 @@ class PegawaiWorkflow
                 $tunjanganSerdos = 0.0;
             }
 
-            // Tanggal acuan masa kerja sesuai SRS (Dosen: tgl_perolehan_nidn, Tendik: tanggal_masuk)
             $tanggalAcuan = $isDosen
                 ? ($validated['tgl_perolehan_nidn'] ?? null)
                 : ($validated['tanggal_masuk'] ?? null);
+
+            $tglMasukJad = ($isDosen && ! empty($validated['jabatan_fungsional']))
+                ? ($validated['tgl_masuk_jad'] ?? null)
+                : null;
+
+            $masaJad = $tglMasukJad
+                ? $this->computeMasaKerja($tglMasukJad, $validated['periode'])
+                : null;
 
             $calc = $this->calculator->calculate([
                 'gaji_pokok' => $validated['gaji_pokok'],
@@ -286,11 +336,18 @@ class PegawaiWorkflow
                 'jenjang_pendidikan' => $jenjang->name,
 
                 'jabatan_fungsional' => $isDosen ? ($validated['jabatan_fungsional'] ?? null) : null,
+                'tgl_masuk_jad' => $tglMasukJad,
+                'masa_jad' => $masaJad,
                 'pangkat_golongan' => $isDosen ? ($validated['pangkat_golongan'] ?? null) : null,
-                'jabatan_struktural' => $jabatanStruktural,
+                'jabatan_struktural' => $incomingStruktural,
                 'tugas_tambahan_fungsional' => $validated['tugas_tambahan_fungsional'] ?? null,
                 'jenis_sk' => $validated['jenis_sk'] ?? null,
                 'nomor_sk' => $validated['nomor_sk'] ?? null,
+                'sk_mulai_tanggal' => $validated['sk_mulai_tanggal'] ?? null,
+                'sk_selesai_tanggal' => $validated['sk_selesai_tanggal'] ?? null,
+                'sk_file_path' => $skFilePath,
+                'sk_file_name' => $skFileName,
+                'histori_sk_struktural' => $historiSk ?: null,
                 'serdos' => $serdosStatus,
                 'status_ptkp' => $validated['status_ptkp'] ?? null,
                 'npwp_nik' => $validated['npwp_nik'] ?? null,
@@ -331,6 +388,89 @@ class PegawaiWorkflow
                 'pegawai',
                 $pegawai->id,
                 "NIP: {$pegawai->nip_nik_yayasan} | Jenis: {$pegawai->jenis_pegawai} | THP: Rp ".number_format((float) $pegawai->take_home_pay, 0, ',', '.')
+            );
+
+            return $pegawai->fresh();
+        });
+    }
+
+    /**
+     * Ubah / perpanjang Jabatan Struktural secara khusus (WAJIB upload SK terbaru + mulai & selesai tanggal).
+     */
+    public function updateJabatanStruktural(Request $request, DataPegawai $pegawai): DataPegawai
+    {
+        $validated = $request->validate([
+            'jabatan_struktural_list' => ['nullable', 'array'],
+            'jabatan_struktural_list.*' => ['string', 'max:100'],
+            'jabatan_struktural' => ['nullable', 'string', 'max:255'],
+            'jenis_sk' => ['nullable', 'string', 'max:100'],
+            'nomor_sk' => ['required', 'string', 'max:100'],
+            'sk_mulai_tanggal' => ['required', 'date'],
+            'sk_selesai_tanggal' => ['required', 'date', 'after_or_equal:sk_mulai_tanggal'],
+            'sk_file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:5120'],
+            'catatan_sk' => ['nullable', 'string', 'max:500'],
+        ], [
+            'nomor_sk.required' => 'Nomor SK terbaru wajib diisi.',
+            'sk_mulai_tanggal.required' => 'Tanggal mulai SK terbaru wajib diisi.',
+            'sk_selesai_tanggal.required' => 'Tanggal selesai SK terbaru wajib diisi.',
+            'sk_selesai_tanggal.after_or_equal' => 'Tanggal selesai SK harus sama atau setelah tanggal mulai.',
+            'sk_file.required' => 'Upload file SK terbaru wajib dilakukan saat mengubah atau memperpanjang jabatan struktural.',
+            'sk_file.mimes' => 'File SK wajib berformat PDF, JPG, JPEG, atau PNG (maksimal 5 MB).',
+        ]);
+
+        $newJabatan = $this->resolveJabatanStruktural(
+            $validated['jabatan_struktural_list'] ?? null,
+            $validated['jabatan_struktural'] ?? null
+        );
+
+        if (! $newJabatan) {
+            throw ValidationException::withMessages([
+                'jabatan_struktural_list' => 'Pilih minimal satu Jabatan Struktural.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($request, $pegawai, $validated, $newJabatan) {
+            $historiSk = $pegawai->histori_sk_struktural ?? [];
+
+            if (! empty($pegawai->jabatan_struktural) || ! empty($pegawai->nomor_sk) || ! empty($pegawai->sk_file_path)) {
+                $historiSk[] = [
+                    'jabatan_struktural' => $pegawai->jabatan_struktural,
+                    'jenis_sk' => $pegawai->jenis_sk,
+                    'nomor_sk' => $pegawai->nomor_sk,
+                    'sk_mulai_tanggal' => $pegawai->sk_mulai_tanggal?->format('Y-m-d'),
+                    'sk_selesai_tanggal' => $pegawai->sk_selesai_tanggal?->format('Y-m-d'),
+                    'sk_file_path' => $pegawai->sk_file_path,
+                    'sk_file_name' => $pegawai->sk_file_name,
+                    'diganti_pada' => now()->toDateTimeString(),
+                ];
+            }
+
+            $file = $request->file('sk_file');
+            $storedPath = Storage::disk('public')->putFile('sk-struktural', $file);
+            $originalName = $file->getClientOriginalName();
+
+            $oldJabatan = $pegawai->jabatan_struktural ?: '-';
+
+            $pegawai->update([
+                'jabatan_struktural' => $newJabatan,
+                'jenis_sk' => $validated['jenis_sk'] ?: ($pegawai->jenis_sk ?: 'SK Jabatan Struktural'),
+                'nomor_sk' => $validated['nomor_sk'],
+                'sk_mulai_tanggal' => $validated['sk_mulai_tanggal'],
+                'sk_selesai_tanggal' => $validated['sk_selesai_tanggal'],
+                'sk_file_path' => $storedPath,
+                'sk_file_name' => $originalName,
+                'histori_sk_struktural' => $historiSk,
+                'keterangan' => ! empty($validated['catatan_sk'])
+                    ? trim(($pegawai->keterangan ? $pegawai->keterangan.' | ' : '').'SK Struktural: '.$validated['catatan_sk'])
+                    : $pegawai->keterangan,
+                'updated_by' => $request->user()?->id,
+            ]);
+
+            AuditLogger::record(
+                "Memperbarui Jabatan Struktural & SK: {$pegawai->nama}",
+                'pegawai',
+                $pegawai->id,
+                "Jabatan: {$oldJabatan} → {$newJabatan} | No. SK: {$validated['nomor_sk']} ({$validated['sk_mulai_tanggal']} s/d {$validated['sk_selesai_tanggal']}) | File: {$originalName}"
             );
 
             return $pegawai->fresh();
@@ -393,9 +533,14 @@ class PegawaiWorkflow
                     ? $row->tgl_perolehan_nidn?->format('Y-m-d')
                     : $row->tanggal_masuk?->format('Y-m-d');
 
+                $tglMasukJad = $row->jenis_pegawai === 'DOSEN'
+                    ? $row->tgl_masuk_jad?->format('Y-m-d')
+                    : null;
+
                 $clone = $row->replicate([
                     'periode',
                     'masa_kerja',
+                    'masa_jad',
                     'rencana_peninjauan_gaji',
                     'created_by',
                     'updated_by',
@@ -407,6 +552,7 @@ class PegawaiWorkflow
                 $clone->fill(array_merge([
                     'periode' => $targetPeriode,
                     'masa_kerja' => $tanggalAcuan ? $this->computeMasaKerja($tanggalAcuan, $targetPeriode) : '-',
+                    'masa_jad' => $tglMasukJad ? $this->computeMasaKerja($tglMasukJad, $targetPeriode) : null,
                     'rencana_peninjauan_gaji' => null,
                     'created_by' => $actorId,
                     'updated_by' => $actorId,
@@ -446,6 +592,20 @@ class PegawaiWorkflow
         $diff = $mulai->diff($akhirPeriode);
 
         return "{$diff->y} thn {$diff->m} bln";
+    }
+
+    private function resolveJabatanStruktural(?array $list, ?string $text): ?string
+    {
+        if (! empty($list)) {
+            $joined = implode(', ', array_unique(array_filter(array_map('trim', $list))));
+            if ($joined !== '') {
+                return mb_substr($joined, 0, 255);
+            }
+        }
+
+        $clean = trim((string) $text);
+
+        return $clean !== '' ? mb_substr($clean, 0, 255) : null;
     }
 
     private function normalizeNominalRows(array $rows): array

@@ -49,7 +49,7 @@ class MasterDataSeeder extends Seeder
             );
         }
 
-        // 3. Status Kepegawaian (termasuk PERCOBAAN sesuai SRS)
+        // 3. Status Kepegawaian
         foreach ([
             ['code' => 'DT_FULL', 'name' => 'DT FULL', 'is_bpjs_eligible' => true],
             ['code' => 'DTK', 'name' => 'DTK', 'is_bpjs_eligible' => true],
@@ -85,17 +85,23 @@ class MasterDataSeeder extends Seeder
             );
         }
 
-        // 6. Jabatan Akademik Dosen (JAD)
+        // 6. Jabatan Akademik Dosen (JAD) + Standar Acuan Bulan & Pengingat Hari
         foreach ([
-            ['code' => 'TP', 'name' => 'Tenaga Pengajar'],
-            ['code' => 'AA', 'name' => 'Asisten Ahli'],
-            ['code' => 'L', 'name' => 'Lektor'],
-            ['code' => 'LK', 'name' => 'Lektor Kepala'],
-            ['code' => 'GB', 'name' => 'Guru Besar'],
+            ['code' => 'TP', 'name' => 'Tenaga Pengajar', 'durasi_bulan' => 12, 'peringatan_hari' => 30, 'description' => 'Target kenaikan berikutnya: Asisten Ahli'],
+            ['code' => 'AA', 'name' => 'Asisten Ahli', 'durasi_bulan' => 36, 'peringatan_hari' => 30, 'description' => 'Standar 36 bulan (3 tahun) menuju Lektor'],
+            ['code' => 'L', 'name' => 'Lektor', 'durasi_bulan' => 36, 'peringatan_hari' => 30, 'description' => 'Standar 36 bulan (3 tahun) menuju Lektor Kepala'],
+            ['code' => 'LK', 'name' => 'Lektor Kepala', 'durasi_bulan' => 48, 'peringatan_hari' => 30, 'description' => 'Standar 48 bulan (4 tahun) menuju Guru Besar'],
+            ['code' => 'GB', 'name' => 'Guru Besar', 'durasi_bulan' => null, 'peringatan_hari' => null, 'description' => 'Jenjang Jabatan Akademik Puncak'],
         ] as $item) {
             MasterData::updateOrCreate(
                 ['category' => 'jabatan_fungsional', 'code' => $item['code']],
-                ['name' => $item['name'], 'is_active' => true]
+                [
+                    'name' => $item['name'],
+                    'durasi_bulan' => $item['durasi_bulan'],
+                    'peringatan_hari' => $item['peringatan_hari'],
+                    'description' => $item['description'],
+                    'is_active' => true,
+                ]
             );
         }
 
@@ -130,7 +136,7 @@ class MasterDataSeeder extends Seeder
             );
         }
 
-        // 9. Tugas Tambahan Fungsional (SRS)
+        // 9. Tugas Tambahan Fungsional
         foreach ([
             ['code' => 'PEMBINA_UKM', 'name' => 'Pembina UKM & Kemahasiswaan'],
             ['code' => 'TIM_AKREDITASI', 'name' => 'Tim Akreditasi Institusi / Prodi'],
@@ -144,7 +150,7 @@ class MasterDataSeeder extends Seeder
             );
         }
 
-        // 10. Komponen Penggajian (SRS)
+        // 10. Komponen Penggajian
         foreach ([
             ['code' => 'GAJI_POKOK', 'name' => 'Gaji Pokok', 'description' => 'Penghasilan Internal (CIC)'],
             ['code' => 'TUNJ_FUNGSIONAL', 'name' => 'Tunjangan Fungsional', 'description' => 'Penghasilan Internal (CIC)'],
@@ -161,7 +167,7 @@ class MasterDataSeeder extends Seeder
             );
         }
 
-        // 11. Jenis SK (SRS)
+        // 11. Jenis SK
         foreach ([
             ['code' => 'SK_PENGANGKATAN', 'name' => 'SK Pengangkatan Pegawai'],
             ['code' => 'SK_STRUKTURAL', 'name' => 'SK Jabatan Struktural'],
