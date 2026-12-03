@@ -44,6 +44,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/peninjauan-gaji/{pegawai}/approve', [SalaryReviewController::class, 'approve'])->name('peninjauan-gaji.approve');
     Route::post('/peninjauan-gaji/{pegawai}/reject', [SalaryReviewController::class, 'reject'])->name('peninjauan-gaji.reject');
     Route::post('/peninjauan-gaji/{pegawai}/apply', [SalaryReviewController::class, 'apply'])->name('peninjauan-gaji.apply');
+    Route::delete('/peninjauan-gaji/{pegawai}', [SalaryReviewController::class, 'destroy'])->name('peninjauan-gaji.destroy');
 
     // 5. Laporan Gaji & Tunjangan
     Route::get('/laporan', [LaporanController::class, 'index'])->name('laporan.index');

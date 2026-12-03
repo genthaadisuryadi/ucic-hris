@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\DataPegawai;
+use App\Services\AuditLogger;
 use App\Services\SalaryReviewService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -135,5 +136,40 @@ class SalaryReviewController extends Controller
         return redirect()
             ->route('pegawai.show', $target)
             ->with('status', "Rencana peninjauan gaji berhasil DITERAPKAN pada periode {$target->periode} tanpa menimpa data historis sebelumnya.");
+    }
+
+    public function destroy(Request $request, DataPegawai $pegawai): RedirectResponse
+    {
+        $review = $pegawai->rencana_peninjauan_gaji;
+
+        if (empty($review)) {
+            return back()->withErrors([
+                'review' => "Tidak ditemukan rencana peninjauan gaji untuk {$pegawai->nama}.",
+            ]);
+        }
+
+        $status = $review['status'] ?? 'DRAFT';
+
+        if ($status === SalaryReviewService::STATUS_DITERAPKAN) {
+            return back()->withErrors([
+                'review' => "Rencana peninjauan gaji {$pegawai->nama} yang sudah DITERAPKAN tidak dapat dihapus demi menjaga integritas audit.",
+            ]);
+        }
+
+        $alasan = $review['alasan_peninjauan'] ?? '-';
+
+        $pegawai->update([
+            'rencana_peninjauan_gaji' => null,
+            'updated_by' => $request->user()?->id,
+        ]);
+
+        AuditLogger::record(
+            "Menghapus rencana peninjauan gaji: {$pegawai->nama} ({$pegawai->periode})",
+            'peninjauan_gaji',
+            $pegawai->id,
+            "Status sebelum dihapus: {$status} | Alasan usulan: {$alasan}"
+        );
+
+        return back()->with('status', "Rencana peninjauan gaji {$pegawai->nama} berhasil dihapus.");
     }
 }
