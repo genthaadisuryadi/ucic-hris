@@ -6,6 +6,7 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\LaporanController;
 use App\Http\Controllers\MasterDataController;
+use App\Http\Controllers\PayrollPeriodController;
 use App\Http\Controllers\PegawaiController;
 use App\Http\Controllers\SalaryReviewController;
 use App\Http\Controllers\UserController;
@@ -37,7 +38,17 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/pegawai/{pegawai}/ubah-jabatan-struktural', [PegawaiController::class, 'updateJabatanStruktural'])->name('pegawai.ubah-jabatan-struktural');
     Route::resource('pegawai', PegawaiController::class);
 
-    // 4. Rencana Peninjauan Gaji
+    // 4. Perencanaan & Riwayat Penggajian (Tabel Khusus payroll_plan_items)
+    Route::get('/perencanaan-penggajian', [PayrollPeriodController::class, 'index'])->name('perencanaan-penggajian.index');
+    Route::post('/perencanaan-penggajian', [PayrollPeriodController::class, 'store'])->name('perencanaan-penggajian.store');
+    Route::get('/perencanaan-penggajian/{payrollPeriod}', [PayrollPeriodController::class, 'show'])->name('perencanaan-penggajian.show');
+    Route::patch('/perencanaan-penggajian/{payrollPeriod}/status', [PayrollPeriodController::class, 'updateStatus'])->name('perencanaan-penggajian.update-status');
+    Route::post('/perencanaan-penggajian/{payrollPeriod}/salin', [PayrollPeriodController::class, 'copyFrom'])->name('perencanaan-penggajian.copy');
+    Route::put('/perencanaan-penggajian/{payrollPeriod}/item/{item}', [PayrollPeriodController::class, 'updateItem'])->name('perencanaan-penggajian.update-item');
+    Route::delete('/perencanaan-penggajian/{payrollPeriod}/item/{item}', [PayrollPeriodController::class, 'destroyItem'])->name('perencanaan-penggajian.destroy-item');
+    Route::delete('/perencanaan-penggajian/{payrollPeriod}', [PayrollPeriodController::class, 'destroy'])->name('perencanaan-penggajian.destroy');
+
+    // 5. Rencana Peninjauan Gaji
     Route::get('/peninjauan-gaji', [SalaryReviewController::class, 'index'])->name('peninjauan-gaji.index');
     Route::post('/peninjauan-gaji/{pegawai}', [SalaryReviewController::class, 'save'])->name('peninjauan-gaji.save');
     Route::post('/peninjauan-gaji/{pegawai}/submit', [SalaryReviewController::class, 'submit'])->name('peninjauan-gaji.submit');
@@ -46,16 +57,16 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/peninjauan-gaji/{pegawai}/apply', [SalaryReviewController::class, 'apply'])->name('peninjauan-gaji.apply');
     Route::delete('/peninjauan-gaji/{pegawai}', [SalaryReviewController::class, 'destroy'])->name('peninjauan-gaji.destroy');
 
-    // 5. Laporan Gaji & Tunjangan
+    // 6. Laporan Gaji & Tunjangan
     Route::get('/laporan', [LaporanController::class, 'index'])->name('laporan.index');
     Route::get('/laporan/cetak', [LaporanController::class, 'printPdf'])->name('laporan.print');
     Route::get('/laporan/export-excel', [LaporanController::class, 'exportExcel'])->name('laporan.export-excel');
 
-    // 6. Pengaturan
+    // 7. Pengaturan
     Route::resource('users', UserController::class)->except(['show']);
     Route::get('/account/password', [PasswordController::class, 'edit'])->name('account.password.edit');
     Route::put('/account/password', [PasswordController::class, 'update'])->name('account.password.update');
 
-    // 7. Audit Log
+    // 8. Audit Log
     Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('audit-logs.index');
 });

@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Exports\PayrollRekapExport;
 use App\Models\DataPegawai;
 use App\Models\MasterData;
+use App\Models\PayrollPeriod;
+use App\Models\PayrollPlanItem;
 use App\Services\AuditLogger;
 use App\Services\DashboardAnalyticsService;
 use App\Services\PegawaiWorkflow;
@@ -89,7 +91,71 @@ class PegawaiController extends Controller
         $strukturalList = MasterData::category('jabatan_struktural')->active()->orderBy('name')->get();
         $jenisSkList = MasterData::category('jenis_sk')->active()->orderBy('name')->get();
 
-        return view('pegawai.show', compact('pegawai', 'strukturalList', 'jenisSkList'));
+        $periodsByCode = PayrollPeriod::query()->get()->keyBy('periode');
+        $historyMap = collect();
+
+        // 1. Riwayat dari tabel Data Pegawai
+        DataPegawai::query()
+            ->where('nip_nik_yayasan', $pegawai->nip_nik_yayasan)
+            ->orderByDesc('periode')
+            ->get([
+                'id', 'periode', 'gaji_pokok', 'total_penghasilan',
+                'total_potongan', 'take_home_pay', 'total_biaya_pegawai',
+            ])
+            ->each(function (DataPegawai $row) use ($historyMap, $periodsByCode, $pegawai) {
+                $periodRec = $periodsByCode->get($row->periode);
+                try {
+                    $label = Carbon::createFromFormat('Y-m', $row->periode)->translatedFormat('F Y');
+                } catch (\Throwable) {
+                    $label = (string) $row->periode;
+                }
+
+                $historyMap->put($row->periode, (object) [
+                    'periode' => $row->periode,
+                    'periode_label' => $label,
+                    'source_type' => 'pegawai',
+                    'period_id' => $periodRec?->id,
+                    'pegawai_record_id' => $row->id,
+                    'is_current' => $row->id === $pegawai->id,
+                    'is_paid' => (bool) ($periodRec?->isPaid() ?? false),
+                    'gaji_pokok' => (float) $row->gaji_pokok,
+                    'total_penghasilan' => (float) $row->total_penghasilan,
+                    'total_potongan' => (float) $row->total_potongan,
+                    'take_home_pay' => (float) $row->take_home_pay,
+                ]);
+            });
+
+        // 2. Riwayat dari tabel khusus Perencanaan Penggajian (payroll_plan_items)
+        PayrollPlanItem::query()
+            ->where('nip_nik_yayasan', $pegawai->nip_nik_yayasan)
+            ->orderByDesc('periode')
+            ->get()
+            ->each(function (PayrollPlanItem $item) use ($historyMap, $periodsByCode, $pegawai) {
+                $periodRec = $periodsByCode->get($item->periode);
+                try {
+                    $label = Carbon::createFromFormat('Y-m', $item->periode)->translatedFormat('F Y');
+                } catch (\Throwable) {
+                    $label = (string) $item->periode;
+                }
+
+                $historyMap->put($item->periode, (object) [
+                    'periode' => $item->periode,
+                    'periode_label' => $label,
+                    'source_type' => 'plan',
+                    'period_id' => $item->payroll_period_id,
+                    'pegawai_record_id' => $item->data_pegawai_id ?? $pegawai->id,
+                    'is_current' => false,
+                    'is_paid' => (bool) ($periodRec?->isPaid() ?? false),
+                    'gaji_pokok' => (float) $item->gaji_pokok,
+                    'total_penghasilan' => (float) $item->total_penghasilan,
+                    'total_potongan' => (float) $item->total_potongan,
+                    'take_home_pay' => (float) $item->take_home_pay,
+                ]);
+            });
+
+        $payrollHistory = $historyMap->sortByDesc('periode')->values();
+
+        return view('pegawai.show', compact('pegawai', 'strukturalList', 'jenisSkList', 'payrollHistory'));
     }
 
     public function edit(DataPegawai $pegawai): View

@@ -35,23 +35,29 @@ class SalaryReviewController extends Controller
 
         $counts = [
             'ALL' => $allReviews->count(),
-            SalaryReviewService::STATUS_DRAFT => 0,
-            SalaryReviewService::STATUS_DIAJUKAN => 0,
-            SalaryReviewService::STATUS_DISETUJUI => 0,
-            SalaryReviewService::STATUS_DITOLAK => 0,
+            'PENGAJUAN' => 0,
             SalaryReviewService::STATUS_DITERAPKAN => 0,
+            SalaryReviewService::STATUS_DITOLAK => 0,
         ];
 
         foreach ($allReviews as $item) {
             $st = $item->rencana_peninjauan_gaji['status'] ?? null;
-            if ($st && isset($counts[$st])) {
+            if (in_array($st, SalaryReviewService::APPLYABLE_STATUSES, true)) {
+                $counts['PENGAJUAN']++;
+            } elseif ($st && isset($counts[$st])) {
                 $counts[$st]++;
             }
         }
 
-        $reviews = $statusFilter !== ''
-            ? $allReviews->filter(fn ($r) => ($r->rencana_peninjauan_gaji['status'] ?? null) === $statusFilter)->values()
-            : $allReviews;
+        $reviews = match ($statusFilter) {
+            'PENGAJUAN', 'DIAJUKAN', 'DRAFT', 'DISETUJUI' => $allReviews->filter(
+                fn ($r) => in_array($r->rencana_peninjauan_gaji['status'] ?? null, SalaryReviewService::APPLYABLE_STATUSES, true)
+            )->values(),
+            'DITERAPKAN', 'DITOLAK' => $allReviews->filter(
+                fn ($r) => ($r->rencana_peninjauan_gaji['status'] ?? null) === $statusFilter
+            )->values(),
+            default => $allReviews,
+        };
 
         $pegawaiOptions = DataPegawai::query()
             ->orderByDesc('periode')
@@ -60,7 +66,11 @@ class SalaryReviewController extends Controller
                 'id',
                 'nama',
                 'nip_nik_yayasan',
+                'nidn_nidk_nuptk',
                 'jenis_pegawai',
+                'fakultas',
+                'program_studi',
+                'unit',
                 'periode',
                 'gaji_pokok',
                 'tunj_struktural',
@@ -94,6 +104,9 @@ class SalaryReviewController extends Controller
             'tunjangan_kehadiran_usulan' => ['nullable', 'numeric', 'min:0'],
             'tunjangan_serdos_usulan' => ['nullable', 'numeric', 'min:0'],
             'tunjangan_lainnya_usulan' => ['nullable', 'numeric', 'min:0'],
+            'tunjangan_tambahan' => ['nullable', 'array'],
+            'tunjangan_tambahan.*.keterangan' => ['nullable', 'string', 'max:150'],
+            'tunjangan_tambahan.*.nominal' => ['nullable', 'numeric', 'min:0'],
             'tanggal_berlaku' => ['required', 'date'],
             'alasan_peninjauan' => ['required', 'string', 'max:255'],
             'catatan' => ['nullable', 'string', 'max:1000'],
@@ -101,21 +114,21 @@ class SalaryReviewController extends Controller
 
         $this->reviewService->saveDraft($pegawai, $validated, (int) $request->user()->id);
 
-        return back()->with('status', "Rencana peninjauan gaji {$pegawai->nama} disimpan sebagai DRAFT (belum mengubah gaji aktif).");
+        return back()->with('status', "Pengajuan peninjauan gaji {$pegawai->nama} berhasil disimpan dan siap diterapkan.");
     }
 
     public function submit(Request $request, DataPegawai $pegawai): RedirectResponse
     {
         $this->reviewService->submit($pegawai, (int) $request->user()->id);
 
-        return back()->with('status', "Rencana peninjauan gaji {$pegawai->nama} telah DIAJUKAN.");
+        return back()->with('status', "Pengajuan peninjauan gaji {$pegawai->nama} telah DIAJUKAN.");
     }
 
     public function approve(Request $request, DataPegawai $pegawai): RedirectResponse
     {
         $this->reviewService->approve($pegawai, (int) $request->user()->id);
 
-        return back()->with('status', "Rencana peninjauan gaji {$pegawai->nama} telah DISETUJUI dan siap diterapkan.");
+        return back()->with('status', "Pengajuan peninjauan gaji {$pegawai->nama} telah DISETUJUI.");
     }
 
     public function reject(Request $request, DataPegawai $pegawai): RedirectResponse
@@ -126,7 +139,7 @@ class SalaryReviewController extends Controller
 
         $this->reviewService->reject($pegawai, $validated['alasan_penolakan'] ?? null, (int) $request->user()->id);
 
-        return back()->with('status', "Rencana peninjauan gaji {$pegawai->nama} ditandai DITOLAK.");
+        return back()->with('status', "Pengajuan peninjauan gaji {$pegawai->nama} ditandai DITOLAK.");
     }
 
     public function apply(Request $request, DataPegawai $pegawai): RedirectResponse
@@ -135,7 +148,7 @@ class SalaryReviewController extends Controller
 
         return redirect()
             ->route('pegawai.show', $target)
-            ->with('status', "Rencana peninjauan gaji berhasil DITERAPKAN pada periode {$target->periode} tanpa menimpa data historis sebelumnya.");
+            ->with('status', "Pengajuan peninjauan gaji berhasil DITERAPKAN pada periode {$target->periode} tanpa menimpa data historis sebelumnya.");
     }
 
     public function destroy(Request $request, DataPegawai $pegawai): RedirectResponse
@@ -144,15 +157,15 @@ class SalaryReviewController extends Controller
 
         if (empty($review)) {
             return back()->withErrors([
-                'review' => "Tidak ditemukan rencana peninjauan gaji untuk {$pegawai->nama}.",
+                'review' => "Tidak ditemukan pengajuan peninjauan gaji untuk {$pegawai->nama}.",
             ]);
         }
 
-        $status = $review['status'] ?? 'DRAFT';
+        $status = $review['status'] ?? 'DIAJUKAN';
 
         if ($status === SalaryReviewService::STATUS_DITERAPKAN) {
             return back()->withErrors([
-                'review' => "Rencana peninjauan gaji {$pegawai->nama} yang sudah DITERAPKAN tidak dapat dihapus demi menjaga integritas audit.",
+                'review' => "Peninjauan gaji {$pegawai->nama} yang sudah DITERAPKAN tidak dapat dihapus demi menjaga integritas audit.",
             ]);
         }
 
@@ -164,12 +177,12 @@ class SalaryReviewController extends Controller
         ]);
 
         AuditLogger::record(
-            "Menghapus rencana peninjauan gaji: {$pegawai->nama} ({$pegawai->periode})",
+            "Menghapus pengajuan peninjauan gaji: {$pegawai->nama} ({$pegawai->periode})",
             'peninjauan_gaji',
             $pegawai->id,
             "Status sebelum dihapus: {$status} | Alasan usulan: {$alasan}"
         );
 
-        return back()->with('status', "Rencana peninjauan gaji {$pegawai->nama} berhasil dihapus.");
+        return back()->with('status', "Pengajuan peninjauan gaji {$pegawai->nama} berhasil dihapus.");
     }
 }

@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\AuditLog;
 use App\Models\DataPegawai;
 use App\Models\MasterData;
+use App\Models\PayrollPeriod;
+use App\Models\PayrollPlanItem;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +23,10 @@ class DashboardAnalyticsService
 
     public function build(string $selectedPeriode, array $filters = []): array
     {
+        if (! preg_match('/^\d{4}-\d{2}$/', $selectedPeriode)) {
+            $selectedPeriode = now()->format('Y-m');
+        }
+
         $scope = in_array($filters['scope'] ?? 'all', ['all', 'DOSEN', 'TENDIK'], true)
             ? (string) ($filters['scope'] ?? 'all')
             : 'all';
@@ -29,11 +35,28 @@ class DashboardAnalyticsService
         $unitId = $scope === 'TENDIK' ? ($filters['unit_id'] ?: null) : null;
         $search = trim((string) ($filters['search'] ?? ''));
 
-        $availablePeriodes = DataPegawai::availablePeriodes();
-        $previousPeriodeCode = DataPegawai::query()
-            ->where('periode', '<', $selectedPeriode)
-            ->orderByDesc('periode')
-            ->value('periode');
+        $planningPeriodes = PayrollPeriod::query()->pluck('periode');
+        $availablePeriodes = collect(DataPegawai::availablePeriodes())
+            ->merge($planningPeriodes)
+            ->push($selectedPeriode)
+            ->filter()
+            ->unique()
+            ->sortDesc()
+            ->values();
+
+        $selectedPeriodRecord = PayrollPeriod::where('periode', $selectedPeriode)->first();
+        $usePlanTable = $selectedPeriodRecord !== null && $selectedPeriodRecord->items()->exists();
+
+        try {
+            $selectedPeriodeLabel = Carbon::createFromFormat('Y-m', $selectedPeriode)->translatedFormat('F Y');
+        } catch (\Throwable) {
+            $selectedPeriodeLabel = $selectedPeriode;
+        }
+
+        $previousPeriodeCode = collect([
+            PayrollPlanItem::query()->where('periode', '<', $selectedPeriode)->orderByDesc('periode')->value('periode'),
+            DataPegawai::query()->where('periode', '<', $selectedPeriode)->orderByDesc('periode')->value('periode'),
+        ])->filter()->sortDesc()->first();
 
         $scopeClosure = function (Builder $q) use ($scope, $fakultasId, $prodiId, $unitId) {
             if ($scope === 'DOSEN') {
@@ -46,8 +69,12 @@ class DashboardAnalyticsService
             }
         };
 
-        $currentAgg = $this->aggregateFinancials($selectedPeriode, $scopeClosure);
-        $previousAgg = $previousPeriodeCode ? $this->aggregateFinancials($previousPeriodeCode, $scopeClosure) : null;
+        $currentAgg = $this->aggregateFinancials($selectedPeriode, $scopeClosure, $usePlanTable);
+        $previousAgg = null;
+        if ($previousPeriodeCode) {
+            $prevUsesPlan = PayrollPlanItem::where('periode', $previousPeriodeCode)->exists();
+            $previousAgg = $this->aggregateFinancials($previousPeriodeCode, $scopeClosure, $prevUsesPlan);
+        }
 
         $kpis = [
             'total_internal' => $this->kpiItem($currentAgg['total_internal'], $previousAgg['total_internal'] ?? null),
@@ -62,10 +89,13 @@ class DashboardAnalyticsService
             'total_tendik' => $currentAgg['total_tendik'],
         ];
 
+        $baseQuery = fn () => $usePlanTable
+            ? PayrollPlanItem::query()->where('payroll_period_id', $selectedPeriodRecord->id)
+            : DataPegawai::query()->where('periode', $selectedPeriode);
+
         $byFakultas = $scope === 'TENDIK'
             ? collect()
-            : DataPegawai::query()
-                ->where('periode', $selectedPeriode)
+            : $baseQuery()
                 ->where('jenis_pegawai', 'DOSEN')
                 ->tap($scopeClosure)
                 ->select(
@@ -80,8 +110,7 @@ class DashboardAnalyticsService
 
         $byUnit = $scope === 'DOSEN'
             ? collect()
-            : DataPegawai::query()
-                ->where('periode', $selectedPeriode)
+            : $baseQuery()
                 ->where('jenis_pegawai', 'TENDIK')
                 ->tap($scopeClosure)
                 ->select(
@@ -93,8 +122,7 @@ class DashboardAnalyticsService
                 ->orderByDesc('total_biaya')
                 ->get();
 
-        $byJenjang = DataPegawai::query()
-            ->where('periode', $selectedPeriode)
+        $byJenjang = $baseQuery()
             ->tap($scopeClosure)
             ->select(
                 DB::raw("COALESCE(jenjang_pendidikan, 'Lainnya') as label"),
@@ -104,8 +132,7 @@ class DashboardAnalyticsService
             ->orderByDesc('jumlah')
             ->get();
 
-        $byStatusKepegawaian = DataPegawai::query()
-            ->where('periode', $selectedPeriode)
+        $byStatusKepegawaian = $baseQuery()
             ->tap($scopeClosure)
             ->select(
                 DB::raw("COALESCE(status_kepegawaian, 'Lainnya') as label"),
@@ -162,46 +189,81 @@ class DashboardAnalyticsService
         }
         $recentRaises = $recentRaises->sortByDesc('tanggal_penerapan')->take(6)->values();
 
-        $dosenRows = $scope === 'TENDIK'
-            ? collect()
-            : DataPegawai::query()
-                ->where('periode', $selectedPeriode)
-                ->where('jenis_pegawai', 'DOSEN')
-                ->tap($scopeClosure)
-                ->when($search !== '', function ($q) use ($search) {
-                    $q->where(function ($sub) use ($search) {
-                        $sub->where('nama', 'like', "%{$search}%")
-                            ->orWhere('nip_nik_yayasan', 'like', "%{$search}%")
-                            ->orWhere('nidn_nidk_nuptk', 'like', "%{$search}%");
-                    });
-                })
-                ->orderBy('nama')
-                ->get()
-                ->map(fn (DataPegawai $row) => $this->enrichEmployeeRow($row, $jadStandards, $referenceDate, $today));
+        if ($usePlanTable) {
+            $dosenRows = $scope === 'TENDIK'
+                ? collect()
+                : PayrollPlanItem::query()
+                    ->with('pegawai')
+                    ->where('payroll_period_id', $selectedPeriodRecord->id)
+                    ->where('jenis_pegawai', 'DOSEN')
+                    ->tap($scopeClosure)
+                    ->when($search !== '', function ($q) use ($search) {
+                        $q->where(function ($sub) use ($search) {
+                            $sub->where('nama', 'like', "%{$search}%")
+                                ->orWhere('nip_nik_yayasan', 'like', "%{$search}%")
+                                ->orWhere('nidn_nidk_nuptk', 'like', "%{$search}%");
+                        });
+                    })
+                    ->orderBy('nama')
+                    ->get()
+                    ->map(fn (PayrollPlanItem $item) => $this->enrichEmployeeRow($this->hydrateFromPlanItem($item), $jadStandards, $referenceDate, $today));
 
-        $tendikRows = $scope === 'DOSEN'
-            ? collect()
-            : DataPegawai::query()
-                ->where('periode', $selectedPeriode)
-                ->where('jenis_pegawai', 'TENDIK')
-                ->tap($scopeClosure)
-                ->when($search !== '', function ($q) use ($search) {
-                    $q->where(function ($sub) use ($search) {
-                        $sub->where('nama', 'like', "%{$search}%")
-                            ->orWhere('nip_nik_yayasan', 'like', "%{$search}%");
-                    });
-                })
-                ->orderBy('nama')
-                ->get()
-                ->map(fn (DataPegawai $row) => $this->enrichEmployeeRow($row, $jadStandards, $referenceDate, $today));
+            $tendikRows = $scope === 'DOSEN'
+                ? collect()
+                : PayrollPlanItem::query()
+                    ->with('pegawai')
+                    ->where('payroll_period_id', $selectedPeriodRecord->id)
+                    ->where('jenis_pegawai', 'TENDIK')
+                    ->tap($scopeClosure)
+                    ->when($search !== '', function ($q) use ($search) {
+                        $q->where(function ($sub) use ($search) {
+                            $sub->where('nama', 'like', "%{$search}%")
+                                ->orWhere('nip_nik_yayasan', 'like', "%{$search}%");
+                        });
+                    })
+                    ->orderBy('nama')
+                    ->get()
+                    ->map(fn (PayrollPlanItem $item) => $this->enrichEmployeeRow($this->hydrateFromPlanItem($item), $jadStandards, $referenceDate, $today));
+        } else {
+            $dosenRows = $scope === 'TENDIK'
+                ? collect()
+                : DataPegawai::query()
+                    ->where('periode', $selectedPeriode)
+                    ->where('jenis_pegawai', 'DOSEN')
+                    ->tap($scopeClosure)
+                    ->when($search !== '', function ($q) use ($search) {
+                        $q->where(function ($sub) use ($search) {
+                            $sub->where('nama', 'like', "%{$search}%")
+                                ->orWhere('nip_nik_yayasan', 'like', "%{$search}%")
+                                ->orWhere('nidn_nidk_nuptk', 'like', "%{$search}%");
+                        });
+                    })
+                    ->orderBy('nama')
+                    ->get()
+                    ->map(fn (DataPegawai $row) => $this->enrichEmployeeRow($row, $jadStandards, $referenceDate, $today));
 
-        // Alert JAD: muncul otomatis jika sisa hari <= peringatan_hari (misal <= 30 hari / sebulan lagi) atau sudah lewat
+            $tendikRows = $scope === 'DOSEN'
+                ? collect()
+                : DataPegawai::query()
+                    ->where('periode', $selectedPeriode)
+                    ->where('jenis_pegawai', 'TENDIK')
+                    ->tap($scopeClosure)
+                    ->when($search !== '', function ($q) use ($search) {
+                        $q->where(function ($sub) use ($search) {
+                            $sub->where('nama', 'like', "%{$search}%")
+                                ->orWhere('nip_nik_yayasan', 'like', "%{$search}%");
+                        });
+                    })
+                    ->orderBy('nama')
+                    ->get()
+                    ->map(fn (DataPegawai $row) => $this->enrichEmployeeRow($row, $jadStandards, $referenceDate, $today));
+        }
+
         $jadAlerts = $dosenRows
             ->filter(fn (DataPegawai $row) => (bool) $row->jad_is_alert)
             ->sortBy('jad_sisa_hari')
             ->values();
 
-        // Alert SK Struktural: akan habis <= 90 hari atau sudah habis
         $allPeriodEmployees = $dosenRows->merge($tendikRows);
         $skExpiringRows = $allPeriodEmployees
             ->filter(fn (DataPegawai $row) => ! empty($row->jabatan_struktural) && $row->sk_selesai_tanggal !== null && $row->sk_sisa_hari !== null && $row->sk_sisa_hari <= 90)
@@ -217,6 +279,8 @@ class DashboardAnalyticsService
         return [
             'availablePeriodes' => $availablePeriodes,
             'selectedPeriode' => $selectedPeriode,
+            'selectedPeriodeLabel' => $selectedPeriodeLabel,
+            'selectedPeriodRecord' => $selectedPeriodRecord,
             'previousPeriodeCode' => $previousPeriodeCode,
             'scope' => $scope,
             'selectedFakultasId' => $fakultasId,
@@ -280,7 +344,7 @@ class DashboardAnalyticsService
 
                 if ($jadSisaHari <= 0) {
                     $jadIsAlert = true;
-                    $jadStatus = $nextLevel ? "Layak Naik ke {$nextLevel}" : 'Memenuhi Standar';
+                    $jadStatus = $nextLevel ? "Seharusnya Naik ke {$nextLevel}" : 'Seharusnya Naik Jenjang';
                     $jadStatusTone = 'emerald';
                 } elseif ($jadSisaHari <= $peringatanHari) {
                     $jadIsAlert = true;
@@ -308,7 +372,6 @@ class DashboardAnalyticsService
         $row->setAttribute('jad_is_alert', $jadIsAlert);
         $row->setAttribute('tgl_masuk_jad_formatted', $row->tgl_masuk_jad?->format('d M Y'));
 
-        // Status SK Jabatan Struktural
         $skSisaHari = null;
         $skStatus = null;
         $skStatusTone = 'slate';
@@ -337,15 +400,79 @@ class DashboardAnalyticsService
         $row->setAttribute('sk_status_tone', $skStatusTone);
         $row->setAttribute('sk_mulai_formatted', $row->sk_mulai_tanggal?->format('d M Y'));
         $row->setAttribute('sk_selesai_formatted', $row->sk_selesai_tanggal?->format('d M Y'));
-        $row->setAttribute('sk_file_url', $row->sk_file_path ? route('pegawai.sk-file', $row) : null);
+        $row->setAttribute('sk_file_url', ($row->id && $row->sk_file_path) ? route('pegawai.sk-file', $row) : null);
 
         return $row;
     }
 
-    private function aggregateFinancials(string $periode, callable $scopeClosure): array
+    private function hydrateFromPlanItem(PayrollPlanItem $item): DataPegawai
     {
-        $row = DataPegawai::query()
-            ->where('periode', $periode)
+        $source = $item->pegawai;
+        $row = $source ? clone $source : new DataPegawai();
+
+        if ($item->data_pegawai_id) {
+            $row->id = $item->data_pegawai_id;
+            $row->exists = true;
+        }
+
+        $row->fill([
+            'periode' => $item->periode,
+            'jenis_pegawai' => $item->jenis_pegawai,
+            'nama' => $item->nama,
+            'nip_nik_yayasan' => $item->nip_nik_yayasan,
+            'nidn_nidk_nuptk' => $item->nidn_nidk_nuptk,
+            'fakultas_master_id' => $item->fakultas_master_id,
+            'fakultas' => $item->fakultas,
+            'program_studi_master_id' => $item->program_studi_master_id,
+            'program_studi' => $item->program_studi,
+            'unit_master_id' => $item->unit_master_id,
+            'unit' => $item->unit,
+            'status_kepegawaian' => $item->status_kepegawaian,
+            'status_keaktifan' => $item->status_keaktifan,
+            'jenjang_pendidikan' => $item->jenjang_pendidikan,
+            'serdos' => $item->serdos,
+            'gaji_pokok' => $item->gaji_pokok,
+            'tunj_fungsional' => $item->tunj_fungsional,
+            'tunj_struktural' => $item->tunj_struktural,
+            'tunj_kos' => $item->tunj_kos,
+            'tunj_kehadiran' => $item->tunj_kehadiran,
+            'kelebihan_mengajar_sks' => $item->kelebihan_mengajar_sks,
+            'honor_kelebihan_mengajar' => $item->honor_kelebihan_mengajar,
+            'honor_bimbingan_penguji' => $item->honor_bimbingan_penguji,
+            'tunj_lain' => $item->tunj_lain,
+            'tunjangan_serdos' => $item->tunjangan_serdos,
+            'total_penghasilan_internal' => $item->total_penghasilan_internal,
+            'total_serdos' => $item->total_serdos,
+            'total_penghasilan' => $item->total_penghasilan,
+            'bpjs_kesehatan_1' => $item->bpjs_kesehatan_1,
+            'bpjs_jht_2' => $item->bpjs_jht_2,
+            'bpjs_jp_1' => $item->bpjs_jp_1,
+            'pph21' => $item->pph21,
+            'koperasi' => $item->koperasi,
+            'pinjaman_kasbon' => $item->pinjaman_kasbon,
+            'potongan_absensi' => $item->potongan_absensi,
+            'potongan_lain' => $item->potongan_lain,
+            'total_potongan' => $item->total_potongan,
+            'take_home_pay' => $item->take_home_pay,
+            'iuran_bpjs_kesehatan_4' => $item->iuran_bpjs_kesehatan_4,
+            'iuran_jht_37' => $item->iuran_jht_37,
+            'iuran_jp_2' => $item->iuran_jp_2,
+            'iuran_jkk_024' => $item->iuran_jkk_024,
+            'iuran_jkm_03' => $item->iuran_jkm_03,
+            'total_iuran_yayasan' => $item->total_iuran_yayasan,
+            'total_biaya_pegawai' => $item->total_biaya_pegawai,
+        ]);
+
+        return $row;
+    }
+
+    private function aggregateFinancials(string $periode, callable $scopeClosure, bool $usePlanTable = false): array
+    {
+        $query = $usePlanTable
+            ? PayrollPlanItem::query()->where('periode', $periode)
+            : DataPegawai::query()->where('periode', $periode);
+
+        $row = $query
             ->tap($scopeClosure)
             ->selectRaw('COUNT(*) as total_pegawai')
             ->selectRaw("SUM(CASE WHEN jenis_pegawai = 'DOSEN' THEN 1 ELSE 0 END) as total_dosen")

@@ -37,7 +37,12 @@ class MasterDataController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        return view('master-data.index', compact('categories', 'category', 'items', 'search'));
+        $counts = MasterData::query()
+            ->selectRaw('category, COUNT(*) as total')
+            ->groupBy('category')
+            ->pluck('total', 'category');
+
+        return view('master-data.index', compact('categories', 'category', 'items', 'search', 'counts'));
     }
 
     public function create(Request $request): View

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\DataPegawai;
 use App\Models\MasterData;
+use App\Models\PayrollPeriod;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -11,9 +12,13 @@ use Illuminate\Validation\ValidationException;
 class SalaryReviewService
 {
     public const STATUS_DRAFT = 'DRAFT';
+
     public const STATUS_DIAJUKAN = 'DIAJUKAN';
+
     public const STATUS_DISETUJUI = 'DISETUJUI';
+
     public const STATUS_DITOLAK = 'DITOLAK';
+
     public const STATUS_DITERAPKAN = 'DITERAPKAN';
 
     public const STATUSES = [
@@ -24,6 +29,12 @@ class SalaryReviewService
         self::STATUS_DITERAPKAN,
     ];
 
+    public const APPLYABLE_STATUSES = [
+        self::STATUS_DRAFT,
+        self::STATUS_DIAJUKAN,
+        self::STATUS_DISETUJUI,
+    ];
+
     public function __construct(
         private readonly PayrollCalculator $calculator,
         private readonly PegawaiWorkflow $workflow
@@ -31,14 +42,6 @@ class SalaryReviewService
 
     public function saveDraft(DataPegawai $pegawai, array $input, int $actorId): DataPegawai
     {
-        $currentStatus = $pegawai->rencana_peninjauan_gaji['status'] ?? null;
-
-        if (in_array($currentStatus, [self::STATUS_DIAJUKAN, self::STATUS_DISETUJUI], true)) {
-            throw ValidationException::withMessages([
-                'status' => "Rencana berstatus {$currentStatus} tidak dapat diubah langsung. Tolak atau batalkan terlebih dahulu.",
-            ]);
-        }
-
         $isDosen = $pegawai->jenis_pegawai === 'DOSEN';
 
         $gajiSaatIni = round((float) $pegawai->gaji_pokok, 2);
@@ -62,21 +65,34 @@ class SalaryReviewService
             'tunjangan_lainnya' => round((float) ($input['tunjangan_lainnya_usulan'] ?? $tunjSaatIni['tunjangan_lainnya']), 2),
         ];
 
+        $tunjanganTambahan = collect($input['tunjangan_tambahan'] ?? [])
+            ->map(fn ($row) => [
+                'keterangan' => trim((string) ($row['keterangan'] ?? '')),
+                'nominal' => round(max(0, (float) ($row['nominal'] ?? 0)), 2),
+            ])
+            ->filter(fn ($row) => $row['keterangan'] !== '' || $row['nominal'] > 0)
+            ->values()
+            ->all();
+
+        $totalTunjanganTambahan = round(array_sum(array_column($tunjanganTambahan, 'nominal')), 2);
+
         $honorSaatIni = $isDosen
             ? round((float) $pegawai->honor_kelebihan_mengajar + (float) $pegawai->honor_bimbingan_penguji, 2)
             : 0.0;
 
         $totalSaatIni = round($gajiSaatIni + array_sum($tunjSaatIni) + $honorSaatIni, 2);
-        $totalUsulan = round($gajiUsulan + array_sum($tunjUsulan) + $honorSaatIni, 2);
+        $totalUsulan = round($gajiUsulan + array_sum($tunjUsulan) + $totalTunjanganTambahan + $honorSaatIni, 2);
         $selisih = round($totalUsulan - $totalSaatIni, 2);
         $persentase = $totalSaatIni > 0 ? round(($selisih / $totalSaatIni) * 100, 2) : 0.0;
 
         $review = [
-            'status' => self::STATUS_DRAFT,
+            'status' => self::STATUS_DIAJUKAN,
             'gaji_pokok_saat_ini' => $gajiSaatIni,
             'gaji_pokok_usulan' => $gajiUsulan,
             'tunjangan_saat_ini' => $tunjSaatIni,
             'tunjangan_usulan' => $tunjUsulan,
+            'tunjangan_tambahan' => $tunjanganTambahan,
+            'total_tunjangan_tambahan' => $totalTunjanganTambahan,
             'total_penghasilan_saat_ini' => $totalSaatIni,
             'total_penghasilan_usulan' => $totalUsulan,
             'selisih_penghasilan' => $selisih,
@@ -84,7 +100,7 @@ class SalaryReviewService
             'tanggal_berlaku' => $input['tanggal_berlaku'],
             'alasan_peninjauan' => trim((string) $input['alasan_peninjauan']),
             'catatan' => trim((string) ($input['catatan'] ?? '')),
-            'tanggal_pengajuan' => null,
+            'tanggal_pengajuan' => now()->toDateTimeString(),
             'tanggal_persetujuan' => null,
             'tanggal_penerapan' => null,
         ];
@@ -95,7 +111,7 @@ class SalaryReviewService
         ]);
 
         AuditLogger::record(
-            "Menyimpan DRAFT rencana peninjauan gaji: {$pegawai->nama} ({$pegawai->periode})",
+            "Menyimpan pengajuan peninjauan gaji: {$pegawai->nama} ({$pegawai->periode})",
             'peninjauan_gaji',
             $pegawai->id,
             'Usulan Total: Rp '.number_format($totalUsulan, 0, ',', '.')." ({$persentase}%) | Berlaku: {$review['tanggal_berlaku']}",
@@ -108,14 +124,14 @@ class SalaryReviewService
     public function submit(DataPegawai $pegawai, int $actorId): DataPegawai
     {
         $review = $pegawai->rencana_peninjauan_gaji;
-        if (! is_array($review) || ($review['status'] ?? null) !== self::STATUS_DRAFT) {
+        if (! is_array($review) || ! in_array($review['status'] ?? null, [self::STATUS_DRAFT, self::STATUS_DIAJUKAN], true)) {
             throw ValidationException::withMessages([
                 'status' => 'Hanya rencana berstatus DRAFT yang dapat diajukan.',
             ]);
         }
 
         $review['status'] = self::STATUS_DIAJUKAN;
-        $review['tanggal_pengajuan'] = now()->toDateTimeString();
+        $review['tanggal_pengajuan'] = $review['tanggal_pengajuan'] ?? now()->toDateTimeString();
 
         $pegawai->update([
             'rencana_peninjauan_gaji' => $review,
@@ -126,7 +142,7 @@ class SalaryReviewService
             "Mengajukan rencana peninjauan gaji: {$pegawai->nama} ({$pegawai->periode})",
             'peninjauan_gaji',
             $pegawai->id,
-            "Status: DRAFT → DIAJUKAN | Berlaku: {$review['tanggal_berlaku']}",
+            "Status: DIAJUKAN | Berlaku: {$review['tanggal_berlaku']}",
             $actorId
         );
 
@@ -136,7 +152,7 @@ class SalaryReviewService
     public function approve(DataPegawai $pegawai, int $actorId): DataPegawai
     {
         $review = $pegawai->rencana_peninjauan_gaji;
-        if (! is_array($review) || ($review['status'] ?? null) !== self::STATUS_DIAJUKAN) {
+        if (! is_array($review) || ! in_array($review['status'] ?? null, [self::STATUS_DRAFT, self::STATUS_DIAJUKAN], true)) {
             throw ValidationException::withMessages([
                 'status' => 'Hanya rencana berstatus DIAJUKAN yang dapat disetujui.',
             ]);
@@ -154,7 +170,7 @@ class SalaryReviewService
             "Menyetujui rencana peninjauan gaji: {$pegawai->nama} ({$pegawai->periode})",
             'peninjauan_gaji',
             $pegawai->id,
-            "Status: DIAJUKAN → DISETUJUI | Selisih: Rp ".number_format((float) $review['selisih_penghasilan'], 0, ',', '.'),
+            'Status: DIAJUKAN → DISETUJUI | Selisih: Rp '.number_format((float) $review['selisih_penghasilan'], 0, ',', '.'),
             $actorId
         );
 
@@ -164,9 +180,9 @@ class SalaryReviewService
     public function reject(DataPegawai $pegawai, ?string $alasanPenolakan, int $actorId): DataPegawai
     {
         $review = $pegawai->rencana_peninjauan_gaji;
-        if (! is_array($review) || ! in_array($review['status'] ?? null, [self::STATUS_DIAJUKAN, self::STATUS_DISETUJUI], true)) {
+        if (! is_array($review) || ! in_array($review['status'] ?? null, self::APPLYABLE_STATUSES, true)) {
             throw ValidationException::withMessages([
-                'status' => 'Hanya rencana berstatus DIAJUKAN atau DISETUJUI yang dapat ditolak.',
+                'status' => 'Hanya pengajuan aktif yang dapat ditolak.',
             ]);
         }
 
@@ -194,9 +210,9 @@ class SalaryReviewService
     public function apply(DataPegawai $pegawai, int $actorId): DataPegawai
     {
         $review = $pegawai->rencana_peninjauan_gaji;
-        if (! is_array($review) || ($review['status'] ?? null) !== self::STATUS_DISETUJUI) {
+        if (! is_array($review) || ! in_array($review['status'] ?? null, self::APPLYABLE_STATUSES, true)) {
             throw ValidationException::withMessages([
-                'status' => 'Rencana hanya dapat diterapkan setelah berstatus DISETUJUI.',
+                'status' => 'Pengajuan ini sudah diterapkan atau ditolak sehingga tidak dapat diterapkan ulang.',
             ]);
         }
 
@@ -206,6 +222,8 @@ class SalaryReviewService
             $appliedAt = now()->toDateTimeString();
 
             $review['status'] = self::STATUS_DITERAPKAN;
+            $review['tanggal_pengajuan'] = $review['tanggal_pengajuan'] ?? $appliedAt;
+            $review['tanggal_persetujuan'] = $review['tanggal_persetujuan'] ?? $appliedAt;
             $review['tanggal_penerapan'] = $appliedAt;
 
             $historyEntry = [
@@ -224,6 +242,8 @@ class SalaryReviewService
             $isBpjsEligible = (bool) ($pegawai->statusKepegawaianMaster?->is_bpjs_eligible ?? false);
             $params = MasterData::getPayrollParameters();
             $tunjUsulan = $review['tunjangan_usulan'] ?? [];
+            $extraTunjangan = round((float) ($review['total_tunjangan_tambahan'] ?? array_sum(array_column($review['tunjangan_tambahan'] ?? [], 'nominal'))), 2);
+            $tunjLainFinal = round((float) ($tunjUsulan['tunjangan_lainnya'] ?? $pegawai->tunj_lain) + $extraTunjangan, 2);
 
             $newCalc = $this->calculator->calculate([
                 'gaji_pokok' => $review['gaji_pokok_usulan'],
@@ -233,7 +253,7 @@ class SalaryReviewService
                 'tunj_kehadiran' => $tunjUsulan['tunjangan_kehadiran'] ?? $pegawai->tunj_kehadiran,
                 'honor_kelebihan_mengajar' => $pegawai->honor_kelebihan_mengajar,
                 'honor_bimbingan_penguji' => $pegawai->honor_bimbingan_penguji,
-                'tunj_lain' => $tunjUsulan['tunjangan_lainnya'] ?? $pegawai->tunj_lain,
+                'tunj_lain' => $tunjLainFinal,
                 'tunjangan_serdos' => $tunjUsulan['tunjangan_serdos'] ?? $pegawai->tunjangan_serdos,
                 'pph21' => $pegawai->pph21,
                 'koperasi' => $pegawai->koperasi,
@@ -241,6 +261,15 @@ class SalaryReviewService
                 'potongan_absensi' => $pegawai->potongan_absensi,
                 'potongan_lain' => $pegawai->potongan_lain,
             ], $isBpjsEligible, $params, $pegawai->jenis_pegawai);
+
+            PayrollPeriod::firstOrCreate(
+                ['periode' => $targetPeriode],
+                [
+                    'status_pembayaran' => PayrollPeriod::STATUS_BELUM,
+                    'created_by' => $actorId,
+                    'updated_by' => $actorId,
+                ]
+            );
 
             // SRS Historical Protection: periode lama tidak ditimpa jika periode berlaku berbeda
             if ($targetPeriode !== $pegawai->periode) {
