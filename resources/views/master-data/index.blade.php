@@ -13,11 +13,6 @@
 
 @section('content')
 @php
-    $counts = \App\Models\MasterData::query()
-        ->selectRaw('category, COUNT(*) as total')
-        ->groupBy('category')
-        ->pluck('total', 'category');
-
     $clusters = [
         [
             'title' => 'Organisasi & Akademik',

@@ -69,7 +69,7 @@
                 <thead class="bg-slate-50/70 text-[11px] text-slate-400 uppercase tracking-wider font-semibold">
                     <tr>
                         <th class="px-5 py-3 text-left">Pegawai</th>
-                        <th class="px-4 py-3 text-left">Periode & Jenis</th>
+                        <th class="px-4 py-3 text-left">Periode</th>
                         <th class="px-4 py-3 text-left">Penempatan</th>
                         <th class="px-4 py-3 text-left">Status & Masa Kerja</th>
                         <th class="px-4 py-3 text-right">Total Penghasilan</th>

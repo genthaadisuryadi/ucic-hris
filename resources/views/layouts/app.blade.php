@@ -9,124 +9,9 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-    <style>
-        .ucic-sidebar {
-            width: 264px;
-            transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms ease-out;
-        }
-        .ucic-desktop-toggle {
-            display: none;
-        }
-        .ucic-nav-icon {
-            width: 18px;
-            height: 18px;
-            flex-shrink: 0;
-        }
-        .ucic-kbd {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 20px;
-            height: 20px;
-            border-radius: 5px;
-            background-color: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            color: #94A3B8;
-            font-size: 10px;
-            font-weight: 600;
-            line-height: 1;
-            flex-shrink: 0;
-        }
-        .ucic-notif-badge {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            min-width: 20px;
-            height: 20px;
-            padding: 0 5px;
-            border-radius: 9999px;
-            background-color: #EF4444;
-            color: #FFFFFF;
-            font-size: 11px;
-            font-weight: 700;
-            line-height: 1;
-            box-sizing: border-box;
-            flex-shrink: 0;
-        }
-        .ucic-notif-badge-mini {
-            position: absolute;
-            top: 3px;
-            right: 7px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            min-width: 16px;
-            height: 16px;
-            padding: 0 3px;
-            border-radius: 9999px;
-            background-color: #EF4444;
-            color: #FFFFFF;
-            font-size: 9px;
-            font-weight: 700;
-            line-height: 1;
-            border: 1.5px solid #F8FAFC;
-            box-sizing: border-box;
-        }
-        @media (min-width: 1024px) {
-            .ucic-sidebar {
-                position: sticky;
-                top: 0;
-                height: 100vh;
-                align-self: flex-start;
-            }
-            .ucic-sidebar.is-collapsed {
-                width: 76px;
-            }
-            .ucic-desktop-toggle {
-                display: inline-flex;
-            }
-        }
-    </style>
 </head>
-<body
-    class="min-h-full bg-white text-slate-800"
-    x-data="{
-        mobileMenuOpen: false,
-        isDesktop: window.innerWidth >= 1024,
-        sidebarCollapsed: localStorage.getItem('ucic_sidebar_collapsed') === '1',
-        get isMini() {
-            return this.isDesktop && this.sidebarCollapsed;
-        },
-        toggleSidebar() {
-            this.sidebarCollapsed = !this.sidebarCollapsed;
-            localStorage.setItem('ucic_sidebar_collapsed', this.sidebarCollapsed ? '1' : '0');
-        },
-        openSearchFromMini() {
-            this.sidebarCollapsed = false;
-            localStorage.setItem('ucic_sidebar_collapsed', '0');
-            this.$nextTick(() => this.$refs.sidebarSearch?.focus());
-        }
-    }"
-    @resize.window="isDesktop = window.innerWidth >= 1024"
->
+<body class="min-h-full bg-white text-slate-800" x-data="sidebarLayout()" @resize.window="handleResize()">
 @php
-    $navPegawaiCount = \App\Models\DataPegawai::where(
-        'periode',
-        (string) \App\Models\MasterData::getParameterValue('periode_aktif', now()->format('Y-m'))
-    )->count();
-
-    $pendingReviewStatuses = [
-        \App\Services\SalaryReviewService::STATUS_DRAFT,
-        \App\Services\SalaryReviewService::STATUS_DIAJUKAN,
-        \App\Services\SalaryReviewService::STATUS_DISETUJUI,
-    ];
-
-    $navReviewCount = \App\Models\DataPegawai::query()
-        ->whereNotNull('rencana_peninjauan_gaji')
-        ->get(['rencana_peninjauan_gaji'])
-        ->filter(fn ($row) => in_array($row->rencana_peninjauan_gaji['status'] ?? null, $pendingReviewStatuses, true))
-        ->count();
-
     $navClass = fn (bool $active) => $active
         ? 'bg-white text-[#0B2A5B] font-bold shadow-2xs ring-1 ring-slate-200/90'
         : 'text-slate-600 font-medium hover:bg-slate-200/50 hover:text-slate-900';
@@ -157,35 +42,21 @@
         ]"
         class="ucic-sidebar fixed inset-y-0 left-0 z-50 bg-[#F8FAFC] border-r border-slate-200/80 flex flex-col shrink-0"
     >
-        {{-- Header Sidebar: Logo Resmi UCIC (Hilang saat Tertutup) & 1 Tombol Toggle Tetap di Atas --}}
+        {{-- Header Sidebar: Logo & Toggle --}}
         <div
             style="height: 72px;"
             :class="isMini ? 'justify-center px-2' : 'justify-between px-4'"
             class="flex items-center gap-2 border-b border-slate-200/80 shrink-0"
         >
-            <a
-                x-show="!isMini"
-                href="{{ route('dashboard') }}"
-                title="SIMPEG & Payroll UCIC"
-                class="flex items-center min-w-0 group"
-            >
+            <a x-show="!isMini" href="{{ route('dashboard') }}" title="SIMPEG & Payroll UCIC" class="flex items-center min-w-0 group">
                 <img
                     src="{{ asset('images/logo-ucic.png') }}"
                     alt="Logo Universitas CIC"
                     style="height: 44px; width: auto; max-width: 185px;"
                     class="object-contain"
-                    onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
                 >
-                <div style="display:none;" class="items-center gap-2.5">
-                    <div class="w-10 h-10 rounded-xl bg-[#004B9B] text-white flex items-center justify-center font-extrabold text-xs ring-2 ring-amber-400/70">UCIC</div>
-                    <div class="leading-tight">
-                        <div class="text-sm font-extrabold text-[#0B2A5B]">UCIC HRIS</div>
-                        <div class="text-[10px] font-semibold text-amber-600">SIMPEG & Payroll</div>
-                    </div>
-                </div>
             </a>
 
-            {{-- 1 Tombol Toggle Tetap di Area Header Sidebar (Tidak Pindah Posisi) --}}
             <button
                 type="button"
                 @click="toggleSidebar()"
@@ -202,7 +73,6 @@
                 </svg>
             </button>
 
-            {{-- Tombol Tutup Drawer Mobile --}}
             <button @click="mobileMenuOpen = false" class="lg:hidden p-1.5 rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 cursor-pointer" aria-label="Tutup menu">
                 <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
@@ -210,7 +80,6 @@
 
         {{-- Quick Search & Input Pegawai --}}
         <div :class="isMini ? 'px-2.5' : 'px-3.5'" class="pt-3.5 pb-2 space-y-2 shrink-0">
-            {{-- Search Full (Expanded) --}}
             <form
                 x-show="!isMini"
                 action="{{ route('pegawai.index') }}"
@@ -224,14 +93,13 @@
                     type="text"
                     name="search"
                     x-ref="sidebarSearch"
-                    @keydown.window="if ($event.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) { $event.preventDefault(); if (isMini) { openSearchFromMini(); } else { $refs.sidebarSearch?.focus(); } }"
+                    @keydown.window="handleSearchShortcut($event)"
                     placeholder="Cari pegawai..."
                     class="flex-1 min-w-0 bg-transparent border-0 p-0 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-0"
                 >
                 <kbd class="ucic-kbd">/</kbd>
             </form>
 
-            {{-- Search Icon Only (Collapsed) --}}
             <button
                 x-show="isMini"
                 x-cloak
@@ -246,7 +114,6 @@
                 </svg>
             </button>
 
-            {{-- Input Pegawai Baru --}}
             <a
                 href="{{ route('pegawai.create') }}"
                 title="Input Pegawai Baru"
@@ -261,7 +128,6 @@
 
         {{-- Navigation --}}
         <nav :class="isMini ? 'px-2.5' : 'px-3'" class="flex-1 overflow-y-auto py-3 space-y-5">
-            {{-- Operasional --}}
             <div>
                 <p x-show="!isMini" class="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Operasional</p>
                 <div class="space-y-1">
@@ -297,6 +163,21 @@
                     </a>
 
                     <a
+                        href="{{ route('perencanaan-penggajian.index') }}"
+                        title="Perencanaan Penggajian"
+                        :class="isMini ? 'justify-center px-0' : 'justify-between px-2.5'"
+                        style="min-height: 38px;"
+                        class="flex items-center rounded-lg text-[13px] transition {{ $navClass(request()->routeIs('perencanaan-penggajian.*')) }}"
+                    >
+                        <span class="flex items-center gap-2.5 min-w-0">
+                            <svg width="18" height="18" class="ucic-nav-icon {{ $iconClass(request()->routeIs('perencanaan-penggajian.*')) }}" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5"/>
+                            </svg>
+                            <span x-show="!isMini" class="truncate">Perencanaan Gaji</span>
+                        </span>
+                    </a>
+
+                    <a
                         href="{{ route('peninjauan-gaji.index') }}"
                         title="Peninjauan Gaji{{ $navReviewCount > 0 ? ' (' . $navReviewCount . ' belum selesai)' : '' }}"
                         :class="isMini ? 'justify-center px-0' : 'justify-between px-2.5'"
@@ -310,17 +191,12 @@
                             <span x-show="!isMini" class="truncate">Peninjauan Gaji</span>
                         </span>
                         @if($navReviewCount > 0)
-                            <span
-                                x-show="!isMini"
-                                title="{{ $navReviewCount }} usulan menunggu proses/penerapan"
-                                class="ucic-notif-badge tabular-nums"
-                            >{{ $navReviewCount > 99 ? '99+' : $navReviewCount }}</span>
-
-                            <span
-                                x-show="isMini"
-                                x-cloak
-                                class="ucic-notif-badge-mini tabular-nums"
-                            >{{ $navReviewCount > 9 ? '9+' : $navReviewCount }}</span>
+                            <span x-show="!isMini" title="{{ $navReviewCount }} usulan menunggu penerapan" class="ucic-notif-badge tabular-nums">
+                                {{ $navReviewCount > 99 ? '99+' : $navReviewCount }}
+                            </span>
+                            <span x-show="isMini" x-cloak class="ucic-notif-badge-mini tabular-nums">
+                                {{ $navReviewCount > 9 ? '9+' : $navReviewCount }}
+                            </span>
                         @endif
                     </a>
 
@@ -341,10 +217,8 @@
                 </div>
             </div>
 
-            {{-- Pemisah Halus saat Mode Simbol --}}
             <div x-show="isMini" x-cloak class="border-t border-slate-200/80 mx-2"></div>
 
-            {{-- Referensi Sistem --}}
             <div>
                 <p x-show="!isMini" class="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Referensi</p>
                 <div class="space-y-1">
@@ -366,10 +240,8 @@
                 </div>
             </div>
 
-            {{-- Pemisah Halus saat Mode Simbol --}}
             <div x-show="isMini" x-cloak class="border-t border-slate-200/80 mx-2"></div>
 
-            {{-- Pengaturan & Audit --}}
             <div>
                 <p x-show="!isMini" class="px-2.5 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Pengaturan & Audit</p>
                 <div class="space-y-1">
@@ -418,10 +290,7 @@
         {{-- Profile Footer --}}
         <div class="p-3 border-t border-slate-200/80 bg-[#F8FAFC] shrink-0">
             <div :class="isMini ? 'flex-col gap-2 px-0 py-1' : 'gap-2.5 px-2 py-1.5 hover:bg-white'" class="flex items-center rounded-lg transition">
-                <div
-                    title="{{ auth()->user()->name }} ({{ auth()->user()->email }})"
-                    class="w-8 h-8 rounded-full bg-[#004B9B] text-amber-300 font-extrabold text-[11px] flex items-center justify-center shrink-0"
-                >
+                <div title="{{ auth()->user()->name }} ({{ auth()->user()->email }})" class="w-8 h-8 rounded-full bg-[#004B9B] text-amber-300 font-extrabold text-[11px] flex items-center justify-center shrink-0">
                     {{ strtoupper(substr(auth()->user()->name ?? 'SU', 0, 2)) }}
                 </div>
                 <div x-show="!isMini" class="min-w-0 flex-1">
@@ -442,16 +311,9 @@
 
     {{-- Main Workspace --}}
     <div class="flex-1 flex flex-col min-w-0 bg-white">
-        {{-- Sticky Top Header Hairline --}}
         <header style="height: 72px;" class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0">
             <div class="flex items-center gap-3 min-w-0">
-                {{-- Tombol Drawer Mobile --}}
-                <button
-                    type="button"
-                    @click="mobileMenuOpen = true"
-                    class="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
-                    aria-label="Buka navigasi"
-                >
+                <button type="button" @click="mobileMenuOpen = true" class="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer" aria-label="Buka navigasi">
                     <svg width="20" height="20" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/>
                     </svg>
@@ -478,7 +340,6 @@
             </div>
         </header>
 
-        {{-- Content Area --}}
         <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto space-y-6">
             @if (session('status'))
                 <div x-data="{ show: true }" x-show="show" x-transition

@@ -1,0 +1,30 @@
+th.ucic-sortable {
+    cursor: pointer;
+    user-select: none;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+th.ucic-sortable:hover {
+    background-color: #F1F5F9;
+    color: #0B2A5B;
+}
+
+th.ucic-sortable.is-sorted {
+    color: #004B9B;
+    background-color: #EFF6FF;
+}
+
+.ucic-sort-icon {
+    display: inline-block;
+    margin-left: 5px;
+    font-size: 10px;
+    line-height: 1;
+    opacity: 0.45;
+    vertical-align: middle;
+}
+
+th.ucic-sortable:hover .ucic-sort-icon,
+th.ucic-sortable.is-sorted .ucic-sort-icon {
+    opacity: 1;
+    color: #004B9B;
+}

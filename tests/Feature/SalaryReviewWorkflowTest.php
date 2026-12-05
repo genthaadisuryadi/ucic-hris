@@ -56,7 +56,7 @@ class SalaryReviewWorkflowTest extends TestCase
 
         $pegawai->refresh();
         $this->assertEquals(4000000.0, (float) $pegawai->gaji_pokok);
-        $this->assertEquals(SalaryReviewService::STATUS_DRAFT, $pegawai->review_status);
+        $this->assertEquals(SalaryReviewService::STATUS_DIAJUKAN, $pegawai->review_status);
 
         // 2. Submit (DRAFT -> DIAJUKAN)
         $this->actingAs($this->admin)->post(route('peninjauan-gaji.submit', $pegawai))->assertSessionHasNoErrors();

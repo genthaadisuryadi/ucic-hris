@@ -49,3 +49,6 @@
 ::-webkit-scrollbar-thumb:hover {
     background: #94A3B8;
 }
+
+@import "./components/sidebar.css";
+@import "./components/datatable.css";
