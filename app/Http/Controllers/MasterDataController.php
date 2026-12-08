@@ -33,7 +33,7 @@ class MasterDataController extends Controller
                         ->orWhere('description', 'like', "%{$search}%");
                 });
             })
-            ->orderBy('name')
+            ->ordered()
             ->paginate(15)
             ->withQueryString();
 
@@ -52,15 +52,18 @@ class MasterDataController extends Controller
             $category = 'unit';
         }
 
+        $nextPriority = ((int) MasterData::where('category', $category)->max('priority')) + 1;
+
         return view('master-data.form', [
             'item' => new MasterData([
                 'category' => $category,
+                'priority' => max(1, $nextPriority),
                 'is_active' => true,
                 'peringatan_hari' => $category === 'jabatan_fungsional' ? 30 : null,
             ]),
             'category' => $category,
             'categoryLabel' => MasterData::CATEGORIES[$category],
-            'fakultasList' => MasterData::category('fakultas')->active()->orderBy('name')->get(),
+            'fakultasList' => MasterData::category('fakultas')->active()->ordered()->get(),
         ]);
     }
 
@@ -71,6 +74,9 @@ class MasterDataController extends Controller
 
         $validated = $this->validatePayload($request, $category);
         $validated['category'] = $category;
+        $validated['priority'] = isset($validated['priority']) && $validated['priority'] !== ''
+            ? (int) $validated['priority']
+            : 100;
         $validated['is_active'] = $category === 'parameter' ? true : $request->boolean('is_active', true);
         $validated['is_bpjs_eligible'] = $category === 'status_kepegawaian' ? $request->boolean('is_bpjs_eligible') : null;
         $validated['durasi_bulan'] = $category === 'jabatan_fungsional'
@@ -88,7 +94,7 @@ class MasterDataController extends Controller
             "Menambahkan master data [{$category}]: {$item->name}",
             'master_data',
             $item->id,
-            "Kode: {$item->code} | Durasi: ".($item->durasi_bulan ? "{$item->durasi_bulan} bln" : '-').' | Pengingat: '.($item->peringatan_hari ? "H-{$item->peringatan_hari} hari" : '-')
+            "Kode: {$item->code} | Priority: {$item->priority} | Durasi: ".($item->durasi_bulan ? "{$item->durasi_bulan} bln" : '-').' | Pengingat: '.($item->peringatan_hari ? "H-{$item->peringatan_hari} hari" : '-')
         );
 
         return redirect()
@@ -104,7 +110,7 @@ class MasterDataController extends Controller
             'item' => $masterDatum,
             'category' => $category,
             'categoryLabel' => MasterData::CATEGORIES[$category] ?? $category,
-            'fakultasList' => MasterData::category('fakultas')->active()->orderBy('name')->get(),
+            'fakultasList' => MasterData::category('fakultas')->active()->ordered()->get(),
         ]);
     }
 
@@ -113,8 +119,11 @@ class MasterDataController extends Controller
         $category = $masterDatum->category;
         $validated = $this->validatePayload($request, $category, $masterDatum);
 
-        $oldSummary = "Kode: {$masterDatum->code}, Durasi: ".($masterDatum->durasi_bulan ?? '-').', Pengingat: '.($masterDatum->peringatan_hari ?? '-');
+        $oldSummary = "Kode: {$masterDatum->code}, Priority: {$masterDatum->priority}, Durasi: ".($masterDatum->durasi_bulan ?? '-').', Pengingat: '.($masterDatum->peringatan_hari ?? '-');
 
+        $validated['priority'] = isset($validated['priority']) && $validated['priority'] !== ''
+            ? (int) $validated['priority']
+            : ($masterDatum->priority ?? 100);
         $validated['is_active'] = $category === 'parameter' ? true : $request->boolean('is_active', true);
         $validated['is_bpjs_eligible'] = $category === 'status_kepegawaian' ? $request->boolean('is_bpjs_eligible') : null;
         $validated['durasi_bulan'] = $category === 'jabatan_fungsional'
@@ -131,7 +140,7 @@ class MasterDataController extends Controller
             "Memperbarui master data [{$category}]: {$masterDatum->name}",
             'master_data',
             $masterDatum->id,
-            "Lama ({$oldSummary}) → Baru (Kode: {$masterDatum->code}, Durasi: ".($masterDatum->durasi_bulan ?? '-').', Pengingat: '.($masterDatum->peringatan_hari ?? '-').')'
+            "Lama ({$oldSummary}) → Baru (Kode: {$masterDatum->code}, Priority: {$masterDatum->priority}, Durasi: ".($masterDatum->durasi_bulan ?? '-').', Pengingat: '.($masterDatum->peringatan_hari ?? '-').')'
         );
 
         return redirect()
@@ -215,6 +224,7 @@ class MasterDataController extends Controller
         return $request->validate([
             'code' => $codeRules,
             'name' => ['required', 'string', 'max:150'],
+            'priority' => ['nullable', 'integer', 'min:1', 'max:9999'],
             'parent_id' => $parentRules,
             'description' => $descriptionRules,
             'durasi_bulan' => $category === 'jabatan_fungsional'
@@ -224,6 +234,8 @@ class MasterDataController extends Controller
                 ? ['nullable', 'integer', 'min:1', 'max:365']
                 : ['nullable'],
         ], [
+            'priority.integer' => 'Priority wajib berupa angka bulat (contoh: 1 untuk jenjang paling tinggi).',
+            'priority.min' => 'Priority minimal bernilai 1.',
             'description.regex' => 'Nilai periode aktif wajib berformat YYYY-MM (contoh: 2026-12).',
             'parent_id.required' => 'Program Studi wajib memilih Fakultas induk yang aktif.',
             'durasi_bulan.integer' => 'Standar masa JAD wajib berupa angka bulan (contoh: 36).',

@@ -9,6 +9,7 @@ use App\Models\PayrollPeriod;
 use App\Models\PayrollPlanItem;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class DashboardAnalyticsService
@@ -266,7 +267,7 @@ class DashboardAnalyticsService
 
         $allPeriodEmployees = $dosenRows->merge($tendikRows);
         $skExpiringRows = $allPeriodEmployees
-            ->filter(fn (DataPegawai $row) => ! empty($row->jabatan_struktural) && $row->sk_selesai_tanggal !== null && $row->sk_sisa_hari !== null && $row->sk_sisa_hari <= 90)
+            ->filter(fn (DataPegawai $row) => ! empty($row->jabatan_struktural) && $row->sk_sisa_hari !== null && $row->sk_sisa_hari <= 90)
             ->sortBy('sk_sisa_hari')
             ->values();
 
@@ -298,17 +299,17 @@ class DashboardAnalyticsService
             'jadAlerts' => $jadAlerts,
             'skExpiringRows' => $skExpiringRows,
             'recentLogs' => $recentLogs,
-            'fakultasOptions' => MasterData::category('fakultas')->active()->orderBy('name')->get(['id', 'name', 'code']),
-            'prodiOptions' => MasterData::category('program_studi')->active()->orderBy('name')->get(['id', 'parent_id', 'name', 'code']),
-            'unitOptions' => MasterData::category('unit')->active()->orderBy('name')->get(['id', 'name', 'code']),
-            'strukturalOptions' => MasterData::category('jabatan_struktural')->active()->orderBy('name')->get(['id', 'name']),
-            'jenisSkOptions' => MasterData::category('jenis_sk')->active()->orderBy('name')->get(['id', 'name']),
+            'fakultasOptions' => MasterData::category('fakultas')->active()->ordered()->get(['id', 'name', 'code']),
+            'prodiOptions' => MasterData::category('program_studi')->active()->ordered()->get(['id', 'parent_id', 'name', 'code']),
+            'unitOptions' => MasterData::category('unit')->active()->ordered()->get(['id', 'name', 'code']),
+            'strukturalOptions' => MasterData::category('jabatan_struktural')->active()->ordered()->get(['id', 'name']),
+            'jenisSkOptions' => MasterData::category('jenis_sk')->active()->ordered()->get(['id', 'name']),
         ];
     }
 
     public function enrichEmployeeRow(
         DataPegawai $row,
-        $jadStandards,
+        Collection $jadStandards,
         Carbon $referenceDate,
         Carbon $today
     ): DataPegawai {
@@ -372,35 +373,69 @@ class DashboardAnalyticsService
         $row->setAttribute('jad_is_alert', $jadIsAlert);
         $row->setAttribute('tgl_masuk_jad_formatted', $row->tgl_masuk_jad?->format('d M Y'));
 
-        $skSisaHari = null;
-        $skStatus = null;
-        $skStatusTone = 'slate';
+        // Enrich Multi-SK per Jabatan Struktural
+        $activeSkList = $row->active_sk_list;
+        $enrichedSkItems = [];
+        $mostUrgent = null;
 
-        if (! empty($row->jabatan_struktural) && $row->sk_selesai_tanggal) {
-            $skEnd = $row->sk_selesai_tanggal->copy()->startOfDay();
-            $skSisaHari = (int) $today->diffInDays($skEnd, false);
+        foreach ($activeSkList as $idx => $entry) {
+            $mulaiObj = ! empty($entry['sk_mulai_tanggal']) ? Carbon::parse($entry['sk_mulai_tanggal'])->startOfDay() : null;
+            $selesaiObj = ! empty($entry['sk_selesai_tanggal']) ? Carbon::parse($entry['sk_selesai_tanggal'])->startOfDay() : null;
 
-            if ($skSisaHari < 0) {
-                $skStatus = 'Sudah Habis ('.abs($skSisaHari).' hari lalu)';
-                $skStatusTone = 'rose';
-            } elseif ($skSisaHari <= 30) {
-                $skStatus = "Kritis (H-{$skSisaHari} hari)";
-                $skStatusTone = 'rose';
-            } elseif ($skSisaHari <= 90) {
-                $skStatus = "Akan Habis (H-{$skSisaHari} hari)";
-                $skStatusTone = 'amber';
-            } else {
-                $skStatus = 'Aktif';
-                $skStatusTone = 'emerald';
+            $itemSisaHari = null;
+            $itemStatus = null;
+            $itemTone = 'slate';
+
+            if ($selesaiObj) {
+                $itemSisaHari = (int) $today->diffInDays($selesaiObj, false);
+                if ($itemSisaHari < 0) {
+                    $itemStatus = 'Sudah Habis ('.abs($itemSisaHari).' hari lalu)';
+                    $itemTone = 'rose';
+                } elseif ($itemSisaHari <= 30) {
+                    $itemStatus = "Kritis (H-{$itemSisaHari} hari)";
+                    $itemTone = 'rose';
+                } elseif ($itemSisaHari <= 90) {
+                    $itemStatus = "Akan Habis (H-{$itemSisaHari} hari)";
+                    $itemTone = 'amber';
+                } else {
+                    $itemStatus = 'Aktif';
+                    $itemTone = 'emerald';
+                }
+            }
+
+            $enriched = [
+                'index' => $idx,
+                'jabatan' => $entry['jabatan'] ?? '-',
+                'jenis_sk' => $entry['jenis_sk'] ?? 'SK Jabatan Struktural',
+                'nomor_sk' => $entry['nomor_sk'] ?? null,
+                'sk_mulai_tanggal' => $mulaiObj?->format('Y-m-d'),
+                'sk_selesai_tanggal' => $selesaiObj?->format('Y-m-d'),
+                'sk_mulai_formatted' => $mulaiObj?->format('d M Y'),
+                'sk_selesai_formatted' => $selesaiObj?->format('d M Y'),
+                'sk_file_path' => $entry['sk_file_path'] ?? null,
+                'sk_file_name' => $entry['sk_file_name'] ?? null,
+                'sk_file_url' => ($row->id && ! empty($entry['sk_file_path']))
+                    ? route('pegawai.sk-file', ['pegawai' => $row->id, 'index' => $idx])
+                    : null,
+                'sk_sisa_hari' => $itemSisaHari,
+                'sk_status' => $itemStatus,
+                'sk_status_tone' => $itemTone,
+            ];
+
+            $enrichedSkItems[] = $enriched;
+
+            if ($itemSisaHari !== null && ($mostUrgent === null || $itemSisaHari < $mostUrgent['sk_sisa_hari'])) {
+                $mostUrgent = $enriched;
             }
         }
 
-        $row->setAttribute('sk_sisa_hari', $skSisaHari);
-        $row->setAttribute('sk_status', $skStatus);
-        $row->setAttribute('sk_status_tone', $skStatusTone);
-        $row->setAttribute('sk_mulai_formatted', $row->sk_mulai_tanggal?->format('d M Y'));
-        $row->setAttribute('sk_selesai_formatted', $row->sk_selesai_tanggal?->format('d M Y'));
-        $row->setAttribute('sk_file_url', ($row->id && $row->sk_file_path) ? route('pegawai.sk-file', $row) : null);
+        $row->setAttribute('sk_items_enriched', $enrichedSkItems);
+        $row->setAttribute('sk_sisa_hari', $mostUrgent['sk_sisa_hari'] ?? null);
+        $row->setAttribute('sk_status', $mostUrgent['sk_status'] ?? null);
+        $row->setAttribute('sk_status_tone', $mostUrgent['sk_status_tone'] ?? 'slate');
+        $row->setAttribute('sk_mulai_formatted', $mostUrgent['sk_mulai_formatted'] ?? $row->sk_mulai_tanggal?->format('d M Y'));
+        $row->setAttribute('sk_selesai_formatted', $mostUrgent['sk_selesai_formatted'] ?? $row->sk_selesai_tanggal?->format('d M Y'));
+        $row->setAttribute('sk_file_url', $mostUrgent['sk_file_url'] ?? (($row->id && $row->sk_file_path) ? route('pegawai.sk-file', $row) : null));
 
         return $row;
     }

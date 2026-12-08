@@ -15,7 +15,7 @@
 <div class="max-w-2xl bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
     <div class="px-6 py-4 bg-[#F8FAFC] border-b border-slate-200/70">
         <h2 class="text-sm font-extrabold text-[#0B2A5B]">Formulir {{ $categoryLabel }}</h2>
-        <p class="text-xs text-slate-500 mt-0.5">Lengkapi detail data referensi dengan benar sebelum menyimpan.</p>
+        <p class="text-xs text-slate-500 mt-0.5">Lengkapi detail data referensi beserta angka Priority untuk pengurutan tampilan.</p>
     </div>
 
     <form method="POST" action="{{ $item->exists ? route('master-data.update', $item) : route('master-data.store') }}" class="p-6 sm:p-7 space-y-5">
@@ -38,8 +38,8 @@
             </div>
         @endif
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-            <div>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+            <div class="sm:col-span-4">
                 <label class="block text-xs font-bold text-slate-700 mb-1.5">
                     Kode {{ $category === 'parameter' ? '(snake_case)' : '' }}
                     @if($category === 'parameter') <span class="text-rose-500">*</span> @endif
@@ -51,16 +51,29 @@
                        @else
                            class="w-full h-10 px-3.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:border-[#004B9B] focus:ring-2 focus:ring-blue-500/15 outline-none transition"
                        @endif
-                       placeholder="{{ $category === 'parameter' ? 'contoh_parameter' : 'Contoh: AA' }}">
+                       placeholder="{{ $category === 'parameter' ? 'contoh_parameter' : 'Contoh: GB' }}">
             </div>
 
-            <div>
+            <div class="sm:col-span-5">
                 <label class="block text-xs font-bold text-slate-700 mb-1.5">Nama / Label <span class="text-rose-500">*</span></label>
                 <input type="text" name="name" value="{{ old('name', $item->name) }}" required
                        class="w-full h-10 px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:border-[#004B9B] focus:ring-2 focus:ring-blue-500/15 outline-none transition"
                        placeholder="Masukkan nama referensi">
             </div>
+
+            <div class="sm:col-span-3">
+                <label for="priority" class="block text-xs font-bold text-slate-700 mb-1.5">
+                    Priority <span class="text-rose-500">*</span>
+                </label>
+                <input id="priority" type="number" name="priority" min="1" max="9999" required
+                       value="{{ old('priority', $item->priority ?? 100) }}"
+                       class="w-full h-10 px-3.5 rounded-xl border border-slate-300 bg-white text-sm font-extrabold text-[#0B2A5B] tabular-nums focus:border-[#004B9B] focus:ring-2 focus:ring-blue-500/15 outline-none transition"
+                       placeholder="1">
+            </div>
         </div>
+        <p class="text-[11px] text-slate-500 -mt-3">
+            Angka <strong>Priority</strong> lebih kecil akan tampil lebih atas pada tabel & dropdown (contoh: <strong>1</strong> untuk jenjang paling tinggi seperti Guru Besar, Rektor, atau S3).
+        </p>
 
         {{-- Khusus Jabatan Akademik (JAD): 2 Kolom Sejajar Sempurna --}}
         @if($category === 'jabatan_fungsional')

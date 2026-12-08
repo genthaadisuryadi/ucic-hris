@@ -1,4 +1,32 @@
 export default function pegawaiPayrollForm(seed = {}) {
+    const initialSkItems = Array.isArray(seed.initialSkItems) ? seed.initialSkItems : [];
+    const skDraftMap = {};
+
+    initialSkItems.forEach((item) => {
+        if (!item?.jabatan) return;
+        skDraftMap[item.jabatan] = {
+            jabatan: item.jabatan,
+            jenis_sk: item.jenis_sk || 'SK Jabatan Struktural',
+            nomor_sk: item.nomor_sk || '',
+            sk_mulai_tanggal: item.sk_mulai_tanggal || '',
+            sk_selesai_tanggal: item.sk_selesai_tanggal || '',
+            has_existing_file: Boolean(item.has_existing_file),
+            existing_file_name: item.existing_file_name || '',
+            existing_file_url: item.existing_file_url || '',
+        };
+    });
+
+    const defaultSchedule = {
+        tunj_fungsional: 'REGULER',
+        tunj_struktural: 'REGULER',
+        tunj_kos: 'REGULER',
+        tunj_kehadiran: 'REGULER',
+        honor_kelebihan_mengajar: 'TAMBAHAN',
+        honor_bimbingan_penguji: 'TAMBAHAN',
+        tunjangan_serdos: 'REGULER',
+        tunj_lain: 'TAMBAHAN',
+    };
+
     return {
         isEdit: Boolean(seed.isEdit),
         jenis: seed.jenis,
@@ -14,6 +42,9 @@ export default function pegawaiPayrollForm(seed = {}) {
         jadList: seed.jadList || [],
         originalStruktural: seed.originalStruktural || [],
         selectedStruktural: seed.selectedStruktural || [],
+        skDraftMap,
+        skItems: [],
+        schedule: { ...defaultSchedule, ...(seed.schedule || {}) },
         gajiPokok: seed.gaji_pokok,
         tunjFungsional: seed.tunj_fungsional,
         tunjStruktural: seed.tunj_struktural,
@@ -32,7 +63,34 @@ export default function pegawaiPayrollForm(seed = {}) {
         rincian: seed.rincian,
         prodiList: seed.prodiList || [],
         bpjsMap: seed.bpjsMap || {},
+        permanentMap: seed.permanentMap || {},
         params: seed.params || {},
+
+        init() {
+            this.syncSkItems();
+            this.$watch('selectedStruktural', () => this.syncSkItems());
+        },
+
+        syncSkItems() {
+            const uniqueSelected = [...new Set((this.selectedStruktural || []).map((s) => String(s).trim()).filter(Boolean))];
+
+            this.skItems = uniqueSelected.map((jabatan) => {
+                if (!this.skDraftMap[jabatan]) {
+                    this.skDraftMap[jabatan] = {
+                        jabatan,
+                        jenis_sk: 'SK Jabatan Struktural',
+                        nomor_sk: '',
+                        sk_mulai_tanggal: '',
+                        sk_selesai_tanggal: '',
+                        has_existing_file: false,
+                        existing_file_name: '',
+                        existing_file_url: '',
+                    };
+                }
+
+                return this.skDraftMap[jabatan];
+            });
+        },
 
         get filteredProdis() {
             return this.prodiList.filter((p) => p.parent_id === String(this.fakultasId));
@@ -40,6 +98,11 @@ export default function pegawaiPayrollForm(seed = {}) {
 
         get isBpjsEligible() {
             return Boolean(this.bpjsMap[String(this.statusKepegawaianId)]);
+        },
+
+        get isNonPermanent() {
+            if (!this.statusKepegawaianId) return false;
+            return !Boolean(this.permanentMap[String(this.statusKepegawaianId)]);
         },
 
         get selectedJadInfo() {
@@ -118,21 +181,8 @@ export default function pegawaiPayrollForm(seed = {}) {
             };
         },
 
-        get isSkRequired() {
-            const curr = [...(this.selectedStruktural || [])]
-                .map((s) => String(s).trim())
-                .filter(Boolean)
-                .sort()
-                .join('|');
-            if (!curr) return false;
-            if (!this.isEdit) return true;
-
-            const orig = [...(this.originalStruktural || [])]
-                .map((s) => String(s).trim())
-                .filter(Boolean)
-                .sort()
-                .join('|');
-            return curr !== orig;
+        get hasMissingSkFile() {
+            return this.skItems.some((item) => !item.has_existing_file);
         },
 
         get masaKerjaPreview() {
@@ -218,6 +268,39 @@ export default function pegawaiPayrollForm(seed = {}) {
             return this.totalInternal + this.totalSerdos;
         },
 
+        get scheduledComponents() {
+            return [
+                { key: 'tunj_fungsional', amount: this.effectiveTunjFungsional },
+                { key: 'tunj_struktural', amount: this.effectiveTunjStruktural },
+                { key: 'tunj_kos', amount: Number(this.tunjKos) || 0 },
+                { key: 'tunj_kehadiran', amount: Number(this.tunjKehadiran) || 0 },
+                { key: 'honor_kelebihan_mengajar', amount: this.effectiveHonorKelebihan },
+                { key: 'honor_bimbingan_penguji', amount: this.effectiveHonorBimbingan },
+                { key: 'tunjangan_serdos', amount: this.totalSerdos },
+                { key: 'tunj_lain', amount: this.effectiveTunjLain },
+            ];
+        },
+
+        get totalPayrollReguler() {
+            let total = Number(this.gajiPokok) || 0;
+            this.scheduledComponents.forEach(({ key, amount }) => {
+                if (this.schedule[key] !== 'TAMBAHAN') {
+                    total += amount;
+                }
+            });
+            return total;
+        },
+
+        get totalPayrollTambahan() {
+            let total = 0;
+            this.scheduledComponents.forEach(({ key, amount }) => {
+                if (this.schedule[key] === 'TAMBAHAN') {
+                    total += amount;
+                }
+            });
+            return total;
+        },
+
         get bpjsKesKaryawan() {
             return this.isBpjsEligible
                 ? Math.round((Number(this.gajiPokok) || 0) * (Number(this.params.bpjs_kes_karyawan) / 100))
@@ -250,6 +333,14 @@ export default function pegawaiPayrollForm(seed = {}) {
 
         get takeHomePay() {
             return this.totalPenghasilan - this.totalPotongan;
+        },
+
+        get thpReguler() {
+            return this.totalPayrollReguler - this.totalPotongan;
+        },
+
+        get thpTambahan() {
+            return this.totalPayrollTambahan;
         },
 
         get totalIuranYayasan() {

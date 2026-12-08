@@ -35,6 +35,7 @@ class MasterData extends Model
         'parent_id',
         'code',
         'name',
+        'priority',
         'description',
         'durasi_bulan',
         'peringatan_hari',
@@ -47,6 +48,7 @@ class MasterData extends Model
     protected function casts(): array
     {
         return [
+            'priority' => 'integer',
             'durasi_bulan' => 'integer',
             'peringatan_hari' => 'integer',
             'is_active' => 'boolean',
@@ -76,12 +78,17 @@ class MasterData extends Model
 
     public function scopeCategory(Builder $query, string $category): Builder
     {
-        return $query->where('category', $category);
+        return $query->where('category', $category)->orderBy('priority');
     }
 
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
+    }
+
+    public function scopeOrdered(Builder $query): Builder
+    {
+        return $query->orderBy('priority')->orderBy('name');
     }
 
     public static function getParameterValue(string $code, mixed $default = null): mixed

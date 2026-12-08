@@ -2,7 +2,7 @@
 
 @section('title', 'Master Data — ' . ($categories[$category] ?? $category))
 @section('page_title', 'Master Data Referensi')
-@section('page_subtitle', 'Kelola struktur organisasi, kepegawaian, standar masa JAD, komponen penggajian, dan parameter tarif')
+@section('page_subtitle', 'Kelola struktur organisasi, kepegawaian, urutan priority jenjang, standar masa JAD, komponen penggajian, dan parameter tarif')
 
 @section('header_actions')
     <a href="{{ route('master-data.create', ['category' => $category]) }}"
@@ -37,7 +37,8 @@
     <div class="lg:hidden bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs">
         <label for="mobile-master-category" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Pilih Kategori Master Data</label>
         <select id="mobile-master-category"
-                onchange="window.location.href = '{{ route('master-data.index') }}?category=' + this.value"
+                data-base-url="{{ route('master-data.index') }}"
+                onchange="window.location.href = this.dataset.baseUrl + '?category=' + encodeURIComponent(this.value)"
                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-[#0B2A5B] outline-none">
             @foreach($clusters as $cluster)
                 <optgroup label="{{ $cluster['title'] }}">
@@ -89,11 +90,13 @@
                         <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#004B9B] text-xs font-bold tabular-nums">{{ $items->total() }} item</span>
                     </div>
                     @if($category === 'jabatan_fungsional')
-                        <p class="text-xs text-slate-500 mt-1">Atur standar masa jabatan (bulan) dan batas pengingat (hari sebelum jatuh tempo) untuk notifikasi kenaikan JAD di Dashboard.</p>
+                        <p class="text-xs text-slate-500 mt-1">Priority 1 = jenjang tertinggi (misal Guru Besar). Atur juga standar masa jabatan (bulan) & batas pengingat Dashboard.</p>
                     @elseif($category === 'parameter')
                         <p class="text-xs text-amber-700 mt-1">Parameter tarif sistem tidak dapat dihapus agar riwayat kalkulasi payroll tetap konsisten.</p>
                     @elseif($category === 'status_kepegawaian')
-                        <p class="text-xs text-slate-500 mt-1">Centang kelayakan BPJS menentukan perhitungan otomatis potongan & iuran BPJS.</p>
+                        <p class="text-xs text-slate-500 mt-1">Centang kelayakan BPJS menentukan perhitungan otomatis potongan & iuran BPJS. Diurutkan otomatis berdasarkan Priority.</p>
+                    @else
+                        <p class="text-xs text-slate-500 mt-1">Data diurutkan otomatis berdasarkan <strong>Priority</strong> terkecil ke terbesar (1 = posisi paling atas pada tampilan & dropdown).</p>
                     @endif
                 </div>
 
@@ -109,6 +112,7 @@
                 <table class="min-w-full divide-y divide-slate-100 text-xs">
                     <thead class="bg-slate-50/80 text-slate-400 uppercase tracking-wider font-semibold text-[11px]">
                         <tr>
+                            <th class="px-4 py-3 text-center">Priority</th>
                             <th class="px-5 py-3 text-left">Kode</th>
                             <th class="px-5 py-3 text-left">Nama / Label</th>
                             @if($category === 'program_studi')
@@ -128,6 +132,11 @@
                     <tbody class="divide-y divide-slate-100">
                         @forelse($items as $item)
                             <tr class="hover:bg-slate-50/80 transition">
+                                <td class="px-4 py-3.5 text-center whitespace-nowrap" data-sort-value="{{ $item->priority }}">
+                                    <span class="inline-flex items-center justify-center min-w-[28px] px-2 py-0.5 rounded-lg bg-slate-100 text-[#0B2A5B] font-extrabold tabular-nums">
+                                        {{ $item->priority }}
+                                    </span>
+                                </td>
                                 <td class="px-5 py-3.5 font-mono font-bold text-[#0B2A5B] whitespace-nowrap">{{ $item->code ?: '—' }}</td>
                                 <td class="px-5 py-3.5 font-bold text-slate-900">{{ $item->name }}</td>
                                 @if($category === 'program_studi')
@@ -182,7 +191,8 @@
 
                                     @if($category !== 'parameter')
                                         <form action="{{ route('master-data.destroy', $item) }}" method="POST" class="inline"
-                                              onsubmit="return confirm('Hapus data {{ addslashes($item->name) }}?')">
+                                              data-confirm="Hapus data {{ $item->name }}?"
+                                              onsubmit="return confirm(this.dataset.confirm)">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit" class="inline-flex px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold transition cursor-pointer">
@@ -194,7 +204,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="8" class="px-5 py-10 text-center text-slate-400">Belum ada data pada kategori ini.</td>
+                                <td colspan="9" class="px-5 py-10 text-center text-slate-400">Belum ada data pada kategori ini.</td>
                             </tr>
                         @endforelse
                     </tbody>

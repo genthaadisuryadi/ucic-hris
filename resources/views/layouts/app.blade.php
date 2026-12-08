@@ -17,6 +17,12 @@
         : 'text-slate-600 font-medium hover:bg-slate-200/50 hover:text-slate-900';
 
     $iconClass = fn (bool $active) => $active ? 'text-[#004B9B]' : 'text-slate-400';
+
+    $isPlanningActive = request()->routeIs('perencanaan-penggajian.*') || request()->routeIs('peninjauan-gaji.*');
+    $navPendingPlanChanges = \App\Models\PayrollPlanItem::query()
+        ->where('has_changes', true)
+        ->where('is_applied', false)
+        ->count();
 @endphp
 
 <div class="min-h-screen flex bg-white">
@@ -162,40 +168,26 @@
                         <span x-show="!isMini" class="text-[11px] font-semibold tabular-nums {{ request()->routeIs('pegawai.*') ? 'text-[#004B9B]' : 'text-slate-400' }}">{{ $navPegawaiCount }}</span>
                     </a>
 
+                    {{-- Menu Terpadu: Perencanaan & Peninjauan Gaji --}}
                     <a
                         href="{{ route('perencanaan-penggajian.index') }}"
-                        title="Perencanaan Penggajian"
+                        title="Perencanaan Gaji{{ $navPendingPlanChanges > 0 ? ' (' . $navPendingPlanChanges . ' perubahan menunggu diterapkan)' : '' }}"
                         :class="isMini ? 'justify-center px-0' : 'justify-between px-2.5'"
                         style="min-height: 38px;"
-                        class="flex items-center rounded-lg text-[13px] transition {{ $navClass(request()->routeIs('perencanaan-penggajian.*')) }}"
+                        class="relative flex items-center rounded-lg text-[13px] transition {{ $navClass($isPlanningActive) }}"
                     >
                         <span class="flex items-center gap-2.5 min-w-0">
-                            <svg width="18" height="18" class="ucic-nav-icon {{ $iconClass(request()->routeIs('perencanaan-penggajian.*')) }}" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+                            <svg width="18" height="18" class="ucic-nav-icon {{ $iconClass($isPlanningActive) }}" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5"/>
                             </svg>
                             <span x-show="!isMini" class="truncate">Perencanaan Gaji</span>
                         </span>
-                    </a>
-
-                    <a
-                        href="{{ route('peninjauan-gaji.index') }}"
-                        title="Peninjauan Gaji{{ $navReviewCount > 0 ? ' (' . $navReviewCount . ' belum selesai)' : '' }}"
-                        :class="isMini ? 'justify-center px-0' : 'justify-between px-2.5'"
-                        style="min-height: 38px;"
-                        class="relative flex items-center rounded-lg text-[13px] transition {{ $navClass(request()->routeIs('peninjauan-gaji.*')) }}"
-                    >
-                        <span class="flex items-center gap-2.5 min-w-0">
-                            <svg width="18" height="18" class="ucic-nav-icon {{ $iconClass(request()->routeIs('peninjauan-gaji.*')) }}" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18L9 11.25l4.306 4.307a11.95 11.95 0 015.814-5.519l2.74-1.22m0 0l-5.94-2.28m5.94 2.28l-2.28 5.941"/>
-                            </svg>
-                            <span x-show="!isMini" class="truncate">Peninjauan Gaji</span>
-                        </span>
-                        @if($navReviewCount > 0)
-                            <span x-show="!isMini" title="{{ $navReviewCount }} usulan menunggu penerapan" class="ucic-notif-badge tabular-nums">
-                                {{ $navReviewCount > 99 ? '99+' : $navReviewCount }}
+                        @if($navPendingPlanChanges > 0)
+                            <span x-show="!isMini" title="{{ $navPendingPlanChanges }} rencana perubahan menunggu diterapkan" class="ucic-notif-badge tabular-nums">
+                                {{ $navPendingPlanChanges > 99 ? '99+' : $navPendingPlanChanges }}
                             </span>
                             <span x-show="isMini" x-cloak class="ucic-notif-badge-mini tabular-nums">
-                                {{ $navReviewCount > 9 ? '9+' : $navReviewCount }}
+                                {{ $navPendingPlanChanges > 9 ? '9+' : $navPendingPlanChanges }}
                             </span>
                         @endif
                     </a>

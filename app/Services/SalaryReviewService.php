@@ -246,6 +246,7 @@ class SalaryReviewService
             $tunjLainFinal = round((float) ($tunjUsulan['tunjangan_lainnya'] ?? $pegawai->tunj_lain) + $extraTunjangan, 2);
 
             $newCalc = $this->calculator->calculate([
+                'payroll_component_schedule' => $pegawai->payroll_component_schedule,
                 'gaji_pokok' => $review['gaji_pokok_usulan'],
                 'tunj_struktural' => $tunjUsulan['tunjangan_jabatan'] ?? $pegawai->tunj_struktural,
                 'tunj_fungsional' => $tunjUsulan['tunjangan_fungsional'] ?? $pegawai->tunj_fungsional,
@@ -271,7 +272,6 @@ class SalaryReviewService
                 ]
             );
 
-            // SRS Historical Protection: periode lama tidak ditimpa jika periode berlaku berbeda
             if ($targetPeriode !== $pegawai->periode) {
                 $pegawai->update([
                     'rencana_peninjauan_gaji' => $review,

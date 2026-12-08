@@ -88,13 +88,12 @@ class PegawaiController extends Controller
         $referenceDate = Carbon::createFromFormat('Y-m', $pegawai->periode)->endOfMonth()->startOfDay();
         $this->analytics->enrichEmployeeRow($pegawai, $jadStandards, $referenceDate, now()->startOfDay());
 
-        $strukturalList = MasterData::category('jabatan_struktural')->active()->orderBy('name')->get();
-        $jenisSkList = MasterData::category('jenis_sk')->active()->orderBy('name')->get();
+        $strukturalList = MasterData::category('jabatan_struktural')->active()->ordered()->get();
+        $jenisSkList = MasterData::category('jenis_sk')->active()->ordered()->get();
 
         $periodsByCode = PayrollPeriod::query()->get()->keyBy('periode');
         $historyMap = collect();
 
-        // 1. Riwayat dari tabel Data Pegawai
         DataPegawai::query()
             ->where('nip_nik_yayasan', $pegawai->nip_nik_yayasan)
             ->orderByDesc('periode')
@@ -125,7 +124,6 @@ class PegawaiController extends Controller
                 ]);
             });
 
-        // 2. Riwayat dari tabel khusus Perencanaan Penggajian (payroll_plan_items)
         PayrollPlanItem::query()
             ->where('nip_nik_yayasan', $pegawai->nip_nik_yayasan)
             ->orderByDesc('periode')
@@ -181,18 +179,43 @@ class PegawaiController extends Controller
 
         return back()->with(
             'status',
-            "Jabatan struktural {$updated->nama} berhasil diperbarui menjadi \"{$updated->jabatan_struktural}\" dengan SK terbaru ({$updated->nomor_sk})."
+            "Jabatan struktural {$updated->nama} berhasil diperbarui menjadi \"{$updated->jabatan_struktural}\" dengan SK terbaru."
         );
     }
 
-    public function downloadSkFile(DataPegawai $pegawai): BinaryFileResponse
+    public function downloadSkFile(Request $request, DataPegawai $pegawai): BinaryFileResponse
     {
-        abort_unless($pegawai->sk_file_path && Storage::disk('public')->exists($pegawai->sk_file_path), 404, 'File SK tidak ditemukan.');
+        $path = $pegawai->sk_file_path;
+        $name = $pegawai->sk_file_name;
 
-        $fullPath = Storage::disk('public')->path($pegawai->sk_file_path);
+        if ($request->filled('index')) {
+            $idx = (int) $request->query('index');
+            $entry = $pegawai->active_sk_list[$idx] ?? null;
+            abort_unless($entry && ! empty($entry['sk_file_path']), 404, 'File SK untuk jabatan tersebut tidak ditemukan.');
+            $path = $entry['sk_file_path'];
+            $name = $entry['sk_file_name'] ?? basename($path);
+        } elseif (! $path && ! empty($pegawai->active_sk_list[0]['sk_file_path'])) {
+            $path = $pegawai->active_sk_list[0]['sk_file_path'];
+            $name = $pegawai->active_sk_list[0]['sk_file_name'] ?? basename($path);
+        }
+
+        abort_unless($path && Storage::disk('public')->exists($path), 404, 'File SK tidak ditemukan.');
+
+        $fullPath = Storage::disk('public')->path($path);
 
         return response()->file($fullPath, [
-            'Content-Disposition' => 'inline; filename="'.($pegawai->sk_file_name ?: basename($fullPath)).'"',
+            'Content-Disposition' => 'inline; filename="'.($name ?: basename($fullPath)).'"',
+        ]);
+    }
+
+    public function downloadKontrakFile(DataPegawai $pegawai): BinaryFileResponse
+    {
+        abort_unless($pegawai->kontrak_file_path && Storage::disk('public')->exists($pegawai->kontrak_file_path), 404, 'File Kontrak Kerja tidak ditemukan.');
+
+        $fullPath = Storage::disk('public')->path($pegawai->kontrak_file_path);
+
+        return response()->file($fullPath, [
+            'Content-Disposition' => 'inline; filename="'.($pegawai->kontrak_file_name ?: basename($fullPath)).'"',
         ]);
     }
 
@@ -282,17 +305,17 @@ class PegawaiController extends Controller
     {
         return [
             'defaultPeriode' => (string) MasterData::getParameterValue('periode_aktif', now()->format('Y-m')),
-            'units' => MasterData::category('unit')->active()->orderBy('name')->get(),
-            'fakultasList' => MasterData::category('fakultas')->active()->orderBy('name')->get(),
-            'prodiList' => MasterData::category('program_studi')->active()->orderBy('name')->get(['id', 'parent_id', 'name']),
-            'statusKepegawaianList' => MasterData::category('status_kepegawaian')->active()->orderBy('name')->get(),
-            'statusKeaktifanList' => MasterData::category('status_keaktifan')->active()->orderBy('name')->get(),
-            'jenjangList' => MasterData::category('jenjang_pendidikan')->active()->orderBy('name')->get(),
-            'jafungList' => MasterData::category('jabatan_fungsional')->active()->orderBy('id')->get(),
-            'pangkatList' => MasterData::category('pangkat_golongan')->active()->orderBy('name')->get(),
-            'strukturalList' => MasterData::category('jabatan_struktural')->active()->orderBy('name')->get(),
-            'tugasTambahanList' => MasterData::category('tugas_tambahan_fungsional')->active()->orderBy('name')->get(),
-            'jenisSkList' => MasterData::category('jenis_sk')->active()->orderBy('name')->get(),
+            'units' => MasterData::category('unit')->active()->ordered()->get(),
+            'fakultasList' => MasterData::category('fakultas')->active()->ordered()->get(),
+            'prodiList' => MasterData::category('program_studi')->active()->ordered()->get(['id', 'parent_id', 'name']),
+            'statusKepegawaianList' => MasterData::category('status_kepegawaian')->active()->ordered()->get(),
+            'statusKeaktifanList' => MasterData::category('status_keaktifan')->active()->ordered()->get(),
+            'jenjangList' => MasterData::category('jenjang_pendidikan')->active()->ordered()->get(),
+            'jafungList' => MasterData::category('jabatan_fungsional')->active()->ordered()->get(),
+            'pangkatList' => MasterData::category('pangkat_golongan')->active()->ordered()->get(),
+            'strukturalList' => MasterData::category('jabatan_struktural')->active()->ordered()->get(),
+            'tugasTambahanList' => MasterData::category('tugas_tambahan_fungsional')->active()->ordered()->get(),
+            'jenisSkList' => MasterData::category('jenis_sk')->active()->ordered()->get(),
             'payrollParameters' => MasterData::getPayrollParameters(),
         ];
     }

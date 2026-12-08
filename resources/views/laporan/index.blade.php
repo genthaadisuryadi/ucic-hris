@@ -2,10 +2,13 @@
 
 @section('title', 'Laporan Gaji & Tunjangan')
 @section('page_title', 'Laporan Gaji & Tunjangan')
-@section('page_subtitle', 'Laporan terpisah Dosen (Internal CIC vs SERDOS) dan Tenaga Kependidikan siap cetak PDF & Excel')
+@section('page_subtitle', 'Laporan terpisah Dosen (Internal CIC vs SERDOS) dan Tenaga Kependidikan siap cetak PDF, Export Payroll PDF, & Excel')
 
 @section('header_actions')
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+        <a href="{{ route('laporan.export-payroll-pdf', ['periode' => $periode, 'search' => $search]) }}" target="_blank"
+           style="background-color: #0B2A5B; color: #FFFFFF;"
+           class="px-4 py-2 rounded-xl hover:opacity-95 text-xs font-bold shadow-xs transition">Export Payroll PDF</a>
         <a href="{{ route('laporan.print', ['periode' => $periode, 'jenis_pegawai' => $jenis]) }}" target="_blank"
            class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs">Cetak PDF</a>
         <a href="{{ route('laporan.export-excel', ['periode' => $periode, 'jenis_pegawai' => $jenis, 'search' => $search]) }}"
